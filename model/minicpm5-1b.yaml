@@ -1,0 +1,4 @@
+# Cairn's CPU recipe model, with small-machine values.
+# Published recipe: max-model-len 65536 and a 2 GiB KV cache. On the 2016 Dell that used 6.7 GB.
+model: openbmb/MiniCPM5-1B
+max-model-len: 8192        # a tutor conversation fits easily; frees memory. To measure.

@@ -1,0 +1,4 @@
+# The swap, only if MiniCPM's French is weak. Same engine, same settings, one line changed.
+# Qwen3-1.7B: Apache-2.0, multilingual per Qwen. French quality to be scored by us.
+model: Qwen/Qwen3-1.7B
+max-model-len: 8192

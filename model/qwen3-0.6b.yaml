@@ -1,0 +1,4 @@
+# The small chef: Qwen3-1.7B did not fit (killed at 5 GB and at 6 GB, NOTES 11 to 13).
+# Qwen3-0.6B: Apache-2.0, same family, about 1.2 GB of weights. French quality to be scored by us.
+model: Qwen/Qwen3-0.6B
+max-model-len: 8192
