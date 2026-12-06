@@ -1,0 +1,25 @@
+# Otari (Mozilla.ai) for École locale: the cash register.
+# Secrets (master key, identifier key) come from .env, never from this file.
+
+database_url: "sqlite:////data/otari.db"   # on the otari-data volume
+host: "0.0.0.0"
+port: 8000
+
+default_pricing: false     # our model is local; no public price list applies
+require_pricing: true      # refuse any model without a price, so no answer is ever uncounted
+
+providers:
+  # The light oven: llama.cpp serving Qwen3-4B (4-bit) under the alias "qwen3-4b".
+  # Otari's native llama.cpp provider needs no key (docs/providers/llamacpp.md).
+  # Requests name the model "llamacpp:qwen3-4b".
+  llamacpp:
+    api_base: "http://model-server-light:8000/v1"
+
+# USD per million tokens. FIRST ESTIMATE, replaced by the measured value (METRICS.md):
+# watts measured on the CPU while answering / tokens per second x Hydro-Québec rate D
+# (6.905 cents CAD per kWh, 1 Apr 2025), converted to USD. Estimate: 20 W at 5 tokens/s.
+# Electricity only; the laptop's own cost is in METRICS.md.
+pricing:
+  llamacpp:qwen3-4b:
+    input_price_per_million: 0.005
+    output_price_per_million: 0.056
