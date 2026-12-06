@@ -6,13 +6,15 @@ Open source, no paid AI API, no student data leaving the building, and every num
 Started from [Cairn's](https://opencairn.ai) published CPU recipe (MiniCPM5-1B on vLLM), then changed
 step by step where the measurements said so. Built on a 2016 Dell Latitude E7470 (Intel, 4 threads, 7.6 GB RAM, no GPU).
 
-> Status, 6 Dec 2026: model server and cost gateway run and count cost per answer.
-> The web app (sign-up, teacher approval, tutor chat, teacher cost view) is next.
+> Status, 6 Dec 2026: the whole product runs on the 2016 laptop. Students sign up and wait for
+> their teacher's approval, follow 12 lessons (A1 to B2) with a tutor that explains in English at
+> A1/A2 and in French at B1/B2, and every answer's cost is counted per student. 14 of 14
+> end-to-end test steps pass ([`tests/api/flow.test.mjs`](tests/api/flow.test.mjs)).
 
 ## What runs
 
 ```
-browser ──> app (login, approval, tutor)       next
+browser ──> app (login, approval, lessons, tutor)  77 MB
                │
                ▼
             Otari (Mozilla.ai)                 keys, per-student budgets, cost per answer
@@ -26,6 +28,7 @@ browser ──> app (login, approval, tutor)       next
 | Model server | [llama.cpp](https://github.com/ggml-org/llama.cpp) | MIT | 5 GB |
 | Model | [Qwen3-4B, Q4_K_M](https://huggingface.co/Qwen/Qwen3-4B-GGUF) | Apache-2.0 | (inside the 5 GB) |
 | Gateway | [Otari](https://github.com/mozilla-ai/otari) | Apache-2.0 | 512 MB |
+| App | Our own: [Hono](https://hono.dev), [Better Auth](https://www.better-auth.com), SQLite | Apache-2.0 (ours), MIT (theirs) | 256 MB |
 | Log viewer | [Dozzle](https://github.com/amir20/dozzle) | MIT | 64 MB |
 | Cairn's recipe, kept to compare | [vLLM CPU](https://github.com/vllm-project/vllm) | Apache-2.0 | 6 GB, `--profile vllm` |
 
@@ -59,9 +62,11 @@ for k in OTARI_MASTER_KEY OTARI_PROVIDER_USER_IDENTIFIER_KEY BETTER_AUTH_SECRET;
   sed -i "s/^$k=.*/$k=$(openssl rand -hex 32)/" .env; done
 sed -i "s/^ADMIN_EMAIL=.*/ADMIN_EMAIL=you@example.org/" .env   # the teacher's email
 docker compose up -d model-server-light otari logs
+./scripts/otari-setup.sh          # per-student daily budget + the app's service key, into .env
+docker compose up -d app          # http://localhost:3000 (sign up with ADMIN_EMAIL first: that's the teacher)
 ```
 
-First start downloads the model (2.5 GB). Then run the French test:
+First start downloads the model (2.5 GB). To run the French test:
 
 ```bash
 docker run --rm -i --network ecole-locale_default python:3.12-alpine \
