@@ -1,0 +1,278 @@
+// The menus on the table: every screen, made on the server as plain HTML.
+// No front-end framework: one CSS file and one small script keep the app light.
+import type { Child } from "hono/jsx";
+import { raw } from "hono/html";
+import type { Lang, Level, Person } from "./auth.ts";
+import { LEVELS } from "./auth.ts";
+import type { Lesson } from "./curriculum.ts";
+import { t } from "./i18n.ts";
+
+function Layout(props: { lang: Lang; person?: Person | null; title: string; children: Child }) {
+  const { lang, person } = props;
+  return (
+    <>
+    {raw("<!DOCTYPE html>")}
+    <html lang={lang}>
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>{`${props.title} · École locale`}</title>
+        <link rel="stylesheet" href="/static/style.css" />
+        <script src="/static/app.js" defer></script>
+      </head>
+      <body>
+        <header class="top">
+          <a class="brand" href="/"><span class="mark">É</span> École locale</a>
+          <nav class="top-actions">
+            {person && (person.role === "teacher" || person.role === "it") && (
+              <>
+                {person.role === "teacher" && <a href="/teacher">{t(lang, "myClass")}</a>}
+                <a href="/system">{t(lang, "system")}</a>
+              </>
+            )}
+            <form method="post" action="/lang" class="lang">
+              <button name="lang" value="en" class={lang === "en" ? "on" : ""} aria-pressed={lang === "en"}>EN</button>
+              <button name="lang" value="fr" class={lang === "fr" ? "on" : ""} aria-pressed={lang === "fr"}>FR</button>
+            </form>
+            {person && <button class="ghost" data-signout>{t(lang, "signOut")}</button>}
+          </nav>
+        </header>
+        <main>{props.children}</main>
+        <footer class="foot">{t(lang, "footer")}</footer>
+      </body>
+    </html>
+    </>
+  );
+}
+
+export function Landing({ lang }: { lang: Lang }) {
+  return (
+    <Layout lang={lang} title={t(lang, "tagline")}>
+      <section class="hero">
+        <p class="eyebrow">{t(lang, "tagline")}</p>
+        <h1>{t(lang, "heroTitle")}</h1>
+        <p class="lead">{t(lang, "heroBody")}</p>
+        <div class="row">
+          <a class="btn primary" href="/signup">{t(lang, "createAccount")}</a>
+          <a class="btn" href="/signin">{t(lang, "signIn")}</a>
+        </div>
+        <div class="levels">
+          {LEVELS.map((l) => <span class="chip">{l}</span>)}
+        </div>
+      </section>
+    </Layout>
+  );
+}
+
+export function SignUp({ lang }: { lang: Lang }) {
+  return (
+    <Layout lang={lang} title={t(lang, "createAccount")}>
+      <section class="card narrow">
+        <h1>{t(lang, "createAccount")}</h1>
+        <form id="signup" class="stack" data-lang={lang}>
+          <label>{t(lang, "name")}<input name="name" required autocomplete="name" /></label>
+          <label>{t(lang, "email")}<input name="email" type="email" required autocomplete="email" placeholder="name@school.ca" /></label>
+          <label>{t(lang, "password")}<input name="password" type="password" required minlength={8} autocomplete="new-password" />
+            <small>{t(lang, "passwordHint")}</small></label>
+          <fieldset class="level-pick">
+            <legend>{t(lang, "yourLevel")}</legend>
+            {LEVELS.map((l, i) => (
+              <label class="pill"><input type="radio" name="level" value={l} checked={i === 0} /> {l}</label>
+            ))}
+            <small>{t(lang, "levelHelp")}</small>
+          </fieldset>
+          <p class="error" role="alert" hidden></p>
+          <button class="btn primary wide" type="submit">{t(lang, "createAccount")}</button>
+        </form>
+        <p class="muted">{t(lang, "haveAccount")} <a href="/signin">{t(lang, "signIn")}</a></p>
+      </section>
+    </Layout>
+  );
+}
+
+export function SignIn({ lang }: { lang: Lang }) {
+  return (
+    <Layout lang={lang} title={t(lang, "signIn")}>
+      <section class="card narrow">
+        <h1>{t(lang, "signIn")}</h1>
+        <form id="signin" class="stack">
+          <label>{t(lang, "email")}<input name="email" type="email" required autocomplete="email" /></label>
+          <label>{t(lang, "password")}<input name="password" type="password" required autocomplete="current-password" /></label>
+          <p class="error" role="alert" hidden></p>
+          <button class="btn primary wide" type="submit">{t(lang, "signIn")}</button>
+        </form>
+        <p class="muted">{t(lang, "noAccount")} <a href="/signup">{t(lang, "createAccount")}</a></p>
+      </section>
+    </Layout>
+  );
+}
+
+export function Waiting({ lang, person }: { lang: Lang; person: Person }) {
+  const rejected = person.status === "rejected";
+  return (
+    <Layout lang={lang} person={person} title={t(lang, rejected ? "rejectedTitle" : "waitingTitle")}>
+      <section class="card narrow center">
+        <div class="badge-big">{rejected ? "×" : "…"}</div>
+        <h1>{t(lang, rejected ? "rejectedTitle" : "waitingTitle")}</h1>
+        <p class="muted">{t(lang, rejected ? "rejectedBody" : "waitingBody")}</p>
+      </section>
+    </Layout>
+  );
+}
+
+export function StudentHome(p: { lang: Lang; person: Person; lessons: Lesson[]; done: Set<string>; used: number }) {
+  const { lang, person } = p;
+  const count = p.lessons.filter((l) => p.done.has(l.id)).length;
+  return (
+    <Layout lang={lang} person={person} title={t(lang, "lessons")}>
+      <section class="page">
+        <div class="page-head">
+          <h1>{t(lang, "hello")}, {person.name.split(" ")[0]}</h1>
+          <span class="chip accent">{t(lang, "level")} {person.level}</span>
+        </div>
+        <h2>{t(lang, "lessons")} <span class="muted">{count}/{p.lessons.length}</span></h2>
+        <ol class="lesson-list">
+          {p.lessons.map((l, i) => (
+            <li>
+              <a href={`/learn/${l.id}`} class="lesson-row">
+                <span class={`num ${p.done.has(l.id) ? "done" : ""}`}>{p.done.has(l.id) ? "✓" : i + 1}</span>
+                <span><strong>{l.title[lang]}</strong><br /><small class="muted">{l.goal[lang]}</small></span>
+              </a>
+            </li>
+          ))}
+        </ol>
+        <a href="/learn/practice" class="lesson-row free">
+          <span class="num">?</span>
+          <span><strong>{t(lang, "freePractice")}</strong><br /><small class="muted">{t(lang, "freePracticeBody")}</small></span>
+        </a>
+        <p class="muted small">{p.used} / {person.dailyLimit} {t(lang, "questionsToday")}</p>
+      </section>
+    </Layout>
+  );
+}
+
+export function LessonPage(p: { lang: Lang; person: Person; lesson?: Lesson; isDone: boolean; used: number }) {
+  const { lang, person, lesson } = p;
+  const strings = { thinking: t(lang, "thinking"), aiNote: t(lang, "aiNote"), error: t(lang, "errorTryAgain"), limit: t(lang, "limitReached") };
+  const starters = lesson ? lesson.starters.map((s) => s[lang]) : [];
+  return (
+    <Layout lang={lang} person={person} title={lesson ? lesson.title[lang] : t(lang, "freePractice")}>
+      <section class="page">
+        <a href="/learn" class="muted small">← {t(lang, "back")}</a>
+        <div class="page-head">
+          <h1>{lesson ? lesson.title[lang] : t(lang, "freePractice")}</h1>
+          <span class="chip accent">{person.level}</span>
+        </div>
+        {lesson && (
+          <div class="card">
+            <h3>{t(lang, "whatYouLearn")}</h3>
+            <p>{lesson.goal[lang]}</p>
+            <h3>{t(lang, "keyPhrases")}</h3>
+            <table class="phrases">
+              {lesson.phrases.map((ph) => <tr><td lang="fr">{ph.fr}</td><td class="muted">{ph.en}</td></tr>)}
+            </table>
+            <form method="post" action={`/learn/${lesson.id}/done`}>
+              <button class={`btn ${p.isDone ? "" : "primary"}`} disabled={p.isDone}>{p.isDone ? `✓ ${t(lang, "done")}` : t(lang, "markDone")}</button>
+            </form>
+          </div>
+        )}
+        <h2>{t(lang, "practice")}</h2>
+        <div id="chat" class="chat" data-lesson={lesson?.id ?? ""} data-strings={JSON.stringify(strings)}>
+          <div class="starters">
+            {starters.map((s) => <button class="chip-btn" data-starter={s}>{s}</button>)}
+          </div>
+        </div>
+        <form id="ask" class="ask">
+          <input name="q" autocomplete="off" placeholder={t(lang, "askPlaceholder")} maxlength={800} required />
+          <button class="btn primary" type="submit">{t(lang, "send")}</button>
+        </form>
+        <p class="muted small"><span id="used">{p.used}</span> / {person.dailyLimit} {t(lang, "questionsToday")}</p>
+      </section>
+    </Layout>
+  );
+}
+
+export type StudentRow = {
+  id: string; name: string; email: string; level: Level; status: string;
+  dailyLimit: number; questions: number; cost: number; lessons: number;
+};
+
+const usd = (n: number) => `$${n < 0.01 ? n.toFixed(4) : n.toFixed(2)}`;
+
+export function Teacher(p: { lang: Lang; person: Person; rows: StudentRow[]; monthQuestions: number; monthCost: number }) {
+  const { lang, person } = p;
+  const pending = p.rows.filter((r) => r.status === "pending");
+  const others = p.rows.filter((r) => r.status !== "pending");
+  return (
+    <Layout lang={lang} person={person} title={t(lang, "myClass")}>
+      <section class="page wide">
+        <h1>{t(lang, "myClass")}</h1>
+        <div class="metrics">
+          <div class="metric"><small>{t(lang, "students")}</small><b>{p.rows.filter((r) => r.status === "approved").length}</b></div>
+          <div class="metric"><small>{t(lang, "questions")}</small><b>{p.monthQuestions}</b></div>
+          <div class="metric"><small>{t(lang, "monthCost")}</small><b>{usd(p.monthCost)}</b></div>
+        </div>
+
+        <h2>{t(lang, "pending")} <span class="muted">({pending.length})</span></h2>
+        {pending.length === 0 ? <p class="muted">{t(lang, "noPending")}</p> : (
+          <div class="rows">
+            {pending.map((r) => (
+              <div class="row-item">
+                <span><strong>{r.name}</strong> <span class="muted">· {r.email} · {r.level}</span></span>
+                <span class="row">
+                  <form method="post" action={`/teacher/${r.id}/reject`}><button class="btn">{t(lang, "reject")}</button></form>
+                  <form method="post" action={`/teacher/${r.id}/approve`}><button class="btn primary">{t(lang, "approve")}</button></form>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <h2>{t(lang, "allStudents")}</h2>
+        {others.length === 0 ? <p class="muted">{t(lang, "noStudents")}</p> : (
+          <div class="rows">
+            {others.map((r) => (
+              <div class="row-item">
+                <span><strong>{r.name}</strong> <span class="muted">· {r.status === "rejected" ? t(lang, "reject") : r.level}</span></span>
+                <span class="row muted small">
+                  <span>{r.lessons} {t(lang, "lessonsDone")}</span>
+                  <span>{r.questions} q</span>
+                  <span>{usd(r.cost)}</span>
+                  <form method="post" action={`/teacher/${r.id}/settings`} class="row inline">
+                    <select name="level" aria-label={t(lang, "level")}>
+                      {LEVELS.map((l) => <option value={l} selected={l === r.level}>{l}</option>)}
+                    </select>
+                    <input name="dailyLimit" type="number" min={0} max={500} value={r.dailyLimit} aria-label={t(lang, "dailyLimit")} />
+                    <button class="btn">{t(lang, "save")}</button>
+                  </form>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </Layout>
+  );
+}
+
+export type Health = { model: boolean; gateway: boolean; memUsedGb: number; memTotalGb: number; avgWaitS: number; answersToday: number };
+
+export function System(p: { lang: Lang; person: Person; h: Health }) {
+  const { lang, person, h } = p;
+  const state = (ok: boolean) => <span class={ok ? "ok" : "bad"}>{t(lang, ok ? "running" : "down")}</span>;
+  return (
+    <Layout lang={lang} person={person} title={t(lang, "system")}>
+      <section class="page">
+        <h1>{t(lang, "system")}</h1>
+        <div class="rows">
+          <div class="row-item"><span>{t(lang, "model")} · Qwen3-4B (4-bit, llama.cpp)</span>{state(h.model)}</div>
+          <div class="row-item"><span>{t(lang, "gateway")}</span>{state(h.gateway)}</div>
+          <div class="row-item"><span>{t(lang, "memory")}</span><span>{h.memUsedGb.toFixed(1)} / {h.memTotalGb.toFixed(1)} GB</span></div>
+          <div class="row-item"><span>{t(lang, "avgWait")}</span><span>{h.avgWaitS.toFixed(1)} s</span></div>
+          <div class="row-item"><span>{t(lang, "answers")}</span><span>{h.answersToday}</span></div>
+        </div>
+        <p class="muted small">{t(lang, "privacy")}</p>
+      </section>
+    </Layout>
+  );
+}
