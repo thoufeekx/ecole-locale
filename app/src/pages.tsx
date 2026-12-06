@@ -66,24 +66,33 @@ export function Landing({ lang }: { lang: Lang }) {
   );
 }
 
-export function SignUp({ lang, code }: { lang: Lang; code?: string }) {
+export function SignUp({ lang, as }: { lang: Lang; as?: string }) {
+  const pick = as === "teacher" || as === "it" ? as : "student";
   return (
     <Layout lang={lang} title={t(lang, "createAccount")}>
       <section class="card narrow">
         <h1>{t(lang, "createAccount")}</h1>
         <form id="signup" class="stack" data-lang={lang}>
+          <fieldset class="level-pick" id="account-type">
+            <legend>{t(lang, "iAm")}</legend>
+            <label class="pill"><input type="radio" name="accountType" value="student" checked={pick === "student"} /> {t(lang, "aStudent")}</label>
+            <label class="pill"><input type="radio" name="accountType" value="teacher" checked={pick === "teacher"} /> {t(lang, "aTeacher")}</label>
+            <label class="pill"><input type="radio" name="accountType" value="it" checked={pick === "it"} /> {t(lang, "anIt")}</label>
+          </fieldset>
+          <label id="code-box" hidden={pick === "student"}>{t(lang, "institutionCode")}
+            <input name="code" inputmode="numeric" autocomplete="off" maxlength={32} />
+            <small>{t(lang, "codeHelp")}</small></label>
           <label>{t(lang, "name")}<input name="name" required autocomplete="name" /></label>
           <label>{t(lang, "email")}<input name="email" type="email" required autocomplete="email" placeholder="name@school.ca" /></label>
           <label>{t(lang, "password")}<input name="password" type="password" required minlength={8} autocomplete="new-password" />
             <small>{t(lang, "passwordHint")}</small></label>
-          <fieldset class="level-pick">
+          <fieldset class="level-pick" id="level-box" hidden={pick !== "student"}>
             <legend>{t(lang, "yourLevel")}</legend>
             {LEVELS.map((l, i) => (
               <label class="pill"><input type="radio" name="level" value={l} checked={i === 0} /> {l}</label>
             ))}
             <small>{t(lang, "levelHelp")}</small>
           </fieldset>
-          {code ? <input type="hidden" name="code" value={code} /> : null}
           <p class="error" role="alert" hidden></p>
           <button class="btn primary wide" type="submit">{t(lang, "createAccount")}</button>
         </form>
@@ -118,6 +127,18 @@ export function Waiting({ lang, person }: { lang: Lang; person: Person }) {
         <div class="badge-big">{rejected ? "×" : "…"}</div>
         <h1>{t(lang, rejected ? "rejectedTitle" : "waitingTitle")}</h1>
         <p class="muted">{t(lang, rejected ? "rejectedBody" : "waitingBody")}</p>
+      </section>
+    </Layout>
+  );
+}
+
+export function Disabled({ lang, person }: { lang: Lang; person: Person }) {
+  return (
+    <Layout lang={lang} person={person} title={t(lang, "disabledTitle")}>
+      <section class="card narrow center">
+        <div class="badge-big">×</div>
+        <h1>{t(lang, "disabledTitle")}</h1>
+        <p class="muted">{t(lang, "disabledBody")}</p>
       </section>
     </Layout>
   );
@@ -259,13 +280,23 @@ export function Teacher(p: { lang: Lang; person: Person; rows: StudentRow[]; mon
 }
 
 export type Health = { model: boolean; gateway: boolean; memUsedGb: number; memTotalGb: number; avgWaitS: number; answersToday: number };
+export type TrafficDay = { day: string; pages: number; signins: number; signinFails: number; signups: number; badCodes: number; questions: number };
+export type AccountRow = { id: string; name: string; email: string; role: string; status: string; level: string; createdAt: string | number; questions: number; lastSeen: string | number | null };
+type ItData = { traffic: TrafficDay[]; totals: { q: number; cost: number; ms: number }; byLevel: { level: string; q: number; cost: number }[]; accounts: AccountRow[] };
 
-export function System(p: { lang: Lang; person: Person; h: Health }) {
-  const { lang, person, h } = p;
+const shortDate = (v: string | number | null) => {
+  if (v === null || v === undefined || v === "") return "—";
+  const d = new Date(typeof v === "number" ? v : String(v));
+  return isNaN(d.getTime()) ? "—" : d.toISOString().slice(0, 16).replace("T", " ");
+};
+
+export function System(p: { lang: Lang; person: Person; h: Health; it?: ItData }) {
+  const { lang, person, h, it } = p;
   const state = (ok: boolean) => <span class={ok ? "ok" : "bad"}>{t(lang, ok ? "running" : "down")}</span>;
+  const max = it ? Math.max(1, ...it.traffic.map((d) => d.pages)) : 1;
   return (
     <Layout lang={lang} person={person} title={t(lang, "system")}>
-      <section class="page">
+      <section class={it ? "page wide" : "page"}>
         <h1>{t(lang, "system")}</h1>
         <div class="rows">
           <div class="row-item"><span>{t(lang, "model")} · Qwen3-4B (4-bit, llama.cpp)</span>{state(h.model)}</div>
@@ -274,8 +305,67 @@ export function System(p: { lang: Lang; person: Person; h: Health }) {
           <div class="row-item"><span>{t(lang, "avgWait")}</span><span>{h.avgWaitS.toFixed(1)} s</span></div>
           <div class="row-item"><span>{t(lang, "answers")}</span><span>{h.answersToday}</span></div>
         </div>
+
+        {it && (
+          <>
+            <h2>{t(lang, "data")}</h2>
+            <div class="metrics">
+              <div class="metric"><small>{t(lang, "accounts")}</small><b>{it.accounts.length}</b></div>
+              <div class="metric"><small>{t(lang, "questions")}</small><b>{it.totals.q}</b></div>
+              <div class="metric"><small>{t(lang, "totalCost")}</small><b>{usd(it.totals.cost)}</b></div>
+            </div>
+            <div class="rows gap-top">
+              {["student", "teacher", "it"].map((r) => (
+                <div class="row-item"><span>{t(lang, r === "student" ? "aStudent" : r === "teacher" ? "aTeacher" : "anIt")}</span>
+                  <span class="muted small">{STATUS_KEYS.map((st) => `${t(lang, st)} ${it.accounts.filter((a) => a.role === r && a.status === st).length}`).join(" · ")}</span></div>
+              ))}
+              {it.byLevel.map((l) => (
+                <div class="row-item"><span>{t(lang, "level")} {l.level}</span><span class="muted small">{l.q} q · {usd(l.cost)}</span></div>
+              ))}
+            </div>
+
+            <h2>{t(lang, "traffic")} <span class="muted small">· {t(lang, "last14")}</span></h2>
+            <div class="table-wrap">
+              <table class="data">
+                <thead><tr><th>{t(lang, "day")}</th><th>{t(lang, "pageViews")}</th><th></th><th>{t(lang, "signIns")}</th><th>{t(lang, "failedSignIns")}</th><th>{t(lang, "signUps")}</th><th>{t(lang, "wrongCodes")}</th><th>{t(lang, "questions")}</th></tr></thead>
+                <tbody>
+                  {it.traffic.map((d) => (
+                    <tr>
+                      <td>{d.day.slice(5)}</td><td>{d.pages}</td>
+                      <td class="bar-cell"><progress max={max} value={d.pages}>{d.pages}</progress></td>
+                      <td>{d.signins}</td><td class={d.signinFails > 10 ? "bad" : ""}>{d.signinFails}</td><td>{d.signups}</td>
+                      <td class={d.badCodes > 0 ? "bad" : ""}>{d.badCodes}</td><td>{d.questions}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <h2 id="accounts">{t(lang, "accounts")}</h2>
+            <div class="rows">
+              {it.accounts.map((a) => (
+                <div class="row-item">
+                  <span><strong>{a.name}</strong> <span class="muted small">· {a.email} · {t(lang, "joined")} {shortDate(a.createdAt)} · {t(lang, "lastSeen")} {shortDate(a.lastSeen)} · {a.questions} q</span></span>
+                  {a.id === person.id ? <span class="chip accent">{t(lang, "you")}</span> : (
+                    <form method="post" action={`/system/accounts/${a.id}`} class="row inline">
+                      <select name="role" aria-label={t(lang, "role")}>
+                        {(["student", "teacher", "it"] as const).map((r) => <option value={r} selected={a.role === r}>{t(lang, r === "student" ? "aStudent" : r === "teacher" ? "aTeacher" : "anIt")}</option>)}
+                      </select>
+                      <select name="status" aria-label={t(lang, "status")}>
+                        {STATUS_KEYS.map((st) => <option value={st} selected={a.status === st}>{t(lang, st)}</option>)}
+                      </select>
+                      <button class="btn">{t(lang, "save")}</button>
+                    </form>
+                  )}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
         <p class="muted small">{t(lang, "privacy")}</p>
       </section>
     </Layout>
   );
 }
+
+const STATUS_KEYS = ["pending", "approved", "rejected", "disabled"] as const;

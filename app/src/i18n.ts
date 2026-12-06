@@ -29,6 +29,13 @@ const STRINGS = {
     avgWait: "Average wait", answers: "Answers today", running: "Running", down: "Not responding",
     privacy: "No student data leaves this server. Questions and answers are never stored.",
     footer: "Open source · runs on your school's own computer",
+    iAm: "I am", aStudent: "Student", aTeacher: "Teacher", anIt: "IT staff",
+    institutionCode: "Institution code", codeHelp: "Your school gives this code to teachers and IT staff.",
+    disabledTitle: "This account is turned off", disabledBody: "Ask your school's IT staff if you think this is a mistake.",
+    data: "Data", accounts: "Accounts", totalCost: "Total cost", traffic: "Traffic", last14: "last 14 days",
+    day: "Day", pageViews: "Page views", signIns: "Sign-ins", failedSignIns: "Failed sign-ins", signUps: "Sign-ups",
+    wrongCodes: "Wrong codes", joined: "joined", lastSeen: "last seen", you: "You", role: "Role", status: "Status",
+    approved: "Approved", rejected: "Rejected", disabled: "Turned off",
   },
   fr: {
     tagline: "Le tuteur de français de ton école",
@@ -57,6 +64,13 @@ const STRINGS = {
     avgWait: "Attente moyenne", answers: "Réponses aujourd'hui", running: "En marche", down: "Ne répond pas",
     privacy: "Aucune donnée d'élève ne quitte ce serveur. Les questions et réponses ne sont jamais conservées.",
     footer: "Code ouvert · fonctionne sur l'ordinateur de ton école",
+    iAm: "Je suis", aStudent: "Élève", aTeacher: "Prof", anIt: "Équipe TI",
+    institutionCode: "Code de l'établissement", codeHelp: "Ton école donne ce code aux profs et à l'équipe TI.",
+    disabledTitle: "Ce compte est désactivé", disabledBody: "Demande à l'équipe TI de ton école si c'est une erreur.",
+    data: "Données", accounts: "Comptes", totalCost: "Coût total", traffic: "Trafic", last14: "14 derniers jours",
+    day: "Jour", pageViews: "Pages vues", signIns: "Connexions", failedSignIns: "Connexions ratées", signUps: "Inscriptions",
+    wrongCodes: "Mauvais codes", joined: "inscrit", lastSeen: "vu", you: "Toi", role: "Rôle", status: "Statut",
+    approved: "Approuvé", rejected: "Refusé", disabled: "Désactivé",
   },
 } as const;
 

@@ -62,10 +62,11 @@ git clone https://github.com/thoufeekx/ecole-locale && cd ecole-locale
 cp .env.example .env
 for k in OTARI_MASTER_KEY OTARI_PROVIDER_USER_IDENTIFIER_KEY BETTER_AUTH_SECRET; do
   sed -i "s/^$k=.*/$k=$(openssl rand -hex 32)/" .env; done
-sed -i "s/^ADMIN_EMAIL=.*/ADMIN_EMAIL=you@example.org/" .env   # the teacher's email
+for k in TEACHER_CODE IT_CODE; do                               # institution codes for staff sign-up
+  sed -i "s/^$k=.*/$k=$(od -An -N4 -tu4 /dev/urandom | tr -d ' ' | cut -c1-8)/" .env; done
 docker compose up -d model-server-light otari logs
 ./scripts/otari-setup.sh          # per-student daily budget + the app's service key, into .env
-docker compose up -d app          # http://localhost:3000 (sign up with ADMIN_EMAIL first: that's the teacher)
+docker compose up -d app          # http://localhost:3000 (teachers and IT pick their role and type their code)
 ```
 
 First start downloads the model (2.5 GB). To run the French test:

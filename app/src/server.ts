@@ -7,10 +7,10 @@ import { csrf } from "hono/csrf";
 import { secureHeaders } from "hono/secure-headers";
 import { readFileSync } from "node:fs";
 import { auth, currentPerson, migrate, LEVELS, type Lang, type Level, type Person } from "./auth.ts";
-import { db, lessonsDone, markLessonDone, questionsToday, saveAnswer } from "./db.ts";
+import { countTraffic, db, lessonsDone, markLessonDone, questionsToday, saveAnswer } from "./db.ts";
 import { lessonById, lessonsFor } from "./curriculum.ts";
 import { askTutor, type Turn } from "./otari.ts";
-import { Landing, LessonPage, SignIn, SignUp, StudentHome, System, Teacher, Waiting, type StudentRow } from "./pages.tsx";
+import { Disabled, Landing, LessonPage, SignIn, SignUp, StudentHome, System, Teacher, Waiting, type AccountRow, type StudentRow, type TrafficDay } from "./pages.tsx";
 
 await migrate();
 const app = new Hono<{ Variables: { person: Person | null; lang: Lang } }>();
@@ -36,7 +36,14 @@ app.use("*", async (c, next) => {
 });
 
 // The door lock's own routes (sign-up, sign-in, sign-out).
-app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+//   We count sign-ins, failed sign-ins and sign-ups for the IT page (counts only).
+app.on(["GET", "POST"], "/api/auth/*", async (c) => {
+  const res = await auth.handler(c.req.raw);
+  const path = c.req.path;
+  if (c.req.method === "POST" && path.endsWith("/sign-in/email")) countTraffic(res.ok ? "signin" : "signin_fail");
+  if (c.req.method === "POST" && path.endsWith("/sign-up/email") && res.ok) countTraffic("signup");
+  return res;
+});
 
 app.use("/static/*", serveStatic({ root: "./web", rewriteRequestPath: (p) => p.replace(/^\/static/, "") }));
 app.get("/health", (c) => c.text("ok"));
@@ -49,6 +56,9 @@ app.use("*", async (c, next) => {
   const person = await currentPerson(c.req.raw.headers);
   c.set("person", person);
   c.set("lang", (person?.lang ?? getCookie(c, "lang")) === "fr" ? "fr" : "en");
+  if (c.req.method === "GET") countTraffic("page");
+  // A disabled account sees one page and can do nothing else (it can still switch language).
+  if (person?.status === "disabled" && c.req.path !== "/lang") return c.html(Disabled({ lang: c.get("lang"), person }), 403);
   await next();
 });
 
@@ -68,7 +78,7 @@ app.get("/", (c) => {
   if (p.role === "it") return c.redirect("/system");
   return c.redirect("/learn");
 });
-app.get("/signup", (c) => c.html(SignUp({ lang: c.get("lang"), code: c.req.query("code")?.slice(0, 100) })));
+app.get("/signup", (c) => c.html(SignUp({ lang: c.get("lang"), as: c.req.query("as") })));
 app.get("/signin", (c) => c.html(SignIn({ lang: c.get("lang") })));
 
 // ---------- students ----------
@@ -176,7 +186,45 @@ app.get("/system", async (c) => {
     memUsedGb: mem.MemTotal - mem.MemAvailable, memTotalGb: mem.MemTotal,
     avgWaitS: today.ms / 1000, answersToday: today.n,
   };
-  return c.html(System({ lang: c.get("lang"), person: p, h }));
+  if (p.role !== "it") return c.html(System({ lang: c.get("lang"), person: p, h }));
+
+  // IT only: traffic, data, accounts.
+  const traffic = db.prepare(`
+    WITH days(day) AS (SELECT date('now', '-' || value || ' days') FROM json_each('[0,1,2,3,4,5,6,7,8,9,10,11,12,13]'))
+    SELECT d.day,
+      COALESCE((SELECT n FROM traffic t WHERE t.day = d.day AND kind = 'page'), 0)        AS pages,
+      COALESCE((SELECT n FROM traffic t WHERE t.day = d.day AND kind = 'signin'), 0)      AS signins,
+      COALESCE((SELECT n FROM traffic t WHERE t.day = d.day AND kind = 'signin_fail'), 0) AS signinFails,
+      COALESCE((SELECT n FROM traffic t WHERE t.day = d.day AND kind = 'signup'), 0)      AS signups,
+      COALESCE((SELECT n FROM traffic t WHERE t.day = d.day AND kind = 'bad_code'), 0)    AS badCodes,
+      (SELECT COUNT(*) FROM answer a WHERE date(a.created_at) = d.day)                    AS questions
+    FROM days d ORDER BY d.day DESC`).all() as TrafficDay[];
+  const totals = db.prepare(`SELECT COUNT(*) AS q, COALESCE(SUM(cost_usd), 0) AS cost, COALESCE(AVG(ms), 0) AS ms FROM answer`).get() as { q: number; cost: number; ms: number };
+  const byLevel = db.prepare(`SELECT level, COUNT(*) AS q, COALESCE(SUM(cost_usd), 0) AS cost FROM answer GROUP BY level ORDER BY level`).all() as { level: string; q: number; cost: number }[];
+  const accounts = db.prepare(`
+    SELECT u.id, u.name, u.email, u.role, u.status, u.level, u.createdAt,
+           (SELECT COUNT(*) FROM answer a WHERE a.user_id = u.id) AS questions,
+           (SELECT MAX(s.updatedAt) FROM session s WHERE s.userId = u.id) AS lastSeen
+    FROM "user" u ORDER BY u.createdAt DESC`).all() as AccountRow[];
+  return c.html(System({ lang: c.get("lang"), person: p, h, it: { traffic, totals, byLevel, accounts } }));
+});
+
+// IT changes any account's role or status. Not their own (so the school can't lock itself out).
+const ROLES = ["student", "teacher", "it"] as const;
+const STATUSES = ["pending", "approved", "rejected", "disabled"] as const;
+app.post("/system/accounts/:id", async (c) => {
+  const p = c.get("person");
+  if (!p || p.role !== "it") return c.redirect("/");
+  const id = c.req.param("id");
+  if (id === p.id) return c.redirect("/system#accounts");
+  const form = await c.req.parseBody();
+  const role = (ROLES as readonly string[]).includes(String(form.role)) ? String(form.role) : null;
+  const status = (STATUSES as readonly string[]).includes(String(form.status)) ? String(form.status) : null;
+  if (role && status) {
+    db.prepare(`UPDATE "user" SET role = ?, status = ? WHERE id = ?`).run(role, status, id);
+    if (status === "disabled") db.prepare(`DELETE FROM session WHERE userId = ?`).run(id); // signed out everywhere
+  }
+  return c.redirect("/system#accounts");
 });
 
 const port = Number(process.env.PORT ?? 3000);

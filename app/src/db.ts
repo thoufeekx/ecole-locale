@@ -26,6 +26,15 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS answer_user_day ON answer (user_id, created_at);
 
+  -- Traffic for the IT page: counts per day and kind, nothing else (no addresses, no names).
+  --   kinds: page, signin, signin_fail, signup, bad_code
+  CREATE TABLE IF NOT EXISTS traffic (
+    day  TEXT    NOT NULL,
+    kind TEXT    NOT NULL,
+    n    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, kind)
+  );
+
   CREATE TABLE IF NOT EXISTS lesson_done (
     user_id   TEXT NOT NULL,
     lesson_id TEXT NOT NULL,
@@ -61,4 +70,10 @@ export function markLessonDone(userId: string, lessonId: string): void {
 export function lessonsDone(userId: string): Set<string> {
   const rows = db.prepare(`SELECT lesson_id FROM lesson_done WHERE user_id = ?`).all(userId) as { lesson_id: string }[];
   return new Set(rows.map((r) => r.lesson_id));
+}
+
+const bump = db.prepare(`INSERT INTO traffic (day, kind, n) VALUES (date('now'), ?, 1)
+  ON CONFLICT (day, kind) DO UPDATE SET n = n + 1`);
+export function countTraffic(kind: "page" | "signin" | "signin_fail" | "signup" | "bad_code"): void {
+  bump.run(kind);
 }

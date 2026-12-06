@@ -26,6 +26,18 @@ function authForm(id, url, extra) {
     err.hidden = false;
   });
 }
+// Sign-up: staff (teacher, IT) type the institution code; students pick their level instead.
+const typeBox = $("#account-type");
+if (typeBox) {
+  const sync = () => {
+    const type = $("input[name=accountType]:checked", typeBox)?.value || "student";
+    $("#code-box").hidden = type === "student";
+    $("#code-box input").required = type !== "student";
+    $("#level-box").hidden = type !== "student";
+  };
+  typeBox.addEventListener("change", sync);
+  sync();
+}
 authForm("#signup", "/api/auth/sign-up/email", (f) => ({ lang: f.dataset.lang || "en" }));
 authForm("#signin", "/api/auth/sign-in/email", () => ({}));
 

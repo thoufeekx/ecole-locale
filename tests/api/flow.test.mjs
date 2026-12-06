@@ -40,12 +40,9 @@ await step("home page renders in English", async () => {
   assert.match(r.text, /Create account/);
 });
 
-const STAFF_CODE = process.env.STAFF_CODE ?? "";
-if (STAFF_CODE) await step("nobody can take the teacher's email without the staff code", async () => {
-  const thief = client();
-  const r = await thief("/api/auth/sign-up/email", { method: "POST", json: { name: "Thief", email: "teacher@ecole.test", password: "thief-pass-1234", code: "wrong" } });
-  assert.equal(r.status, 403, r.text);
-});
+const TEACHER_CODE = process.env.TEACHER_CODE ?? "11112222";
+const IT_CODE = process.env.IT_CODE ?? "33334444";
+const signup = (c, who, extra = {}) => c("/api/auth/sign-up/email", { method: "POST", json: { password: "long-pass-1234", level: "A1", lang: "en", ...who, ...extra } });
 
 await step("security headers are on every page", async () => {
   const res = await fetch(BASE + "/");
@@ -53,15 +50,33 @@ await step("security headers are on every page", async () => {
   assert.equal(res.headers.get("x-frame-options"), "DENY");
 });
 
-await step("teacher signs up and lands on the class page", async () => {
-  const r = await teacher("/api/auth/sign-up/email", { method: "POST", json: { name: "Prof Test", email: "teacher@ecole.test", password: "teacher-pass-123", level: "A1", lang: "en", ...(STAFF_CODE ? { code: STAFF_CODE } : {}) } });
+await step("a wrong institution code does not make a teacher", async () => {
+  const r = await signup(client(), { name: "Fake Prof", email: `fake-${stamp}@ecole.test` }, { accountType: "teacher", code: "00000000" });
+  assert.equal(r.status, 403, r.text);
+  assert.match(r.text, /institution code/);
+});
+
+await step("five wrong codes lock that address out, even with the right code after", async () => {
+  const guesser = client();
+  for (let i = 0; i < 5; i++) {
+    const r = await signup(guesser, { name: "Guess", email: `guess-${i}-${stamp}@ecole.test` }, { accountType: "teacher", code: String(10000000 + i) });
+    assert.equal(r.status, 403, `try ${i + 1}: ${r.text}`);
+    await new Promise((ok) => setTimeout(ok, 10500)); // Better Auth allows 3 tries, then 10 quiet seconds
+  }
+  const r = await signup(guesser, { name: "Guess", email: `guess-ok-${stamp}@ecole.test` }, { accountType: "teacher", code: TEACHER_CODE });
+  assert.equal(r.status, 429, r.text);
+  assert.match(r.text, /wrong codes/);
+});
+
+await step("teacher signs up with the institution code and lands on the class page", async () => {
+  const r = await signup(teacher, { name: "Prof Test", email: `prof-${stamp}@ecole.test` }, { accountType: "teacher", code: TEACHER_CODE });
   assert.equal(r.status, 200, r.text);
   const home = await teacher("/");
   assert.equal(home.location, "/teacher");
 });
 
 await step("student signs up and waits for approval", async () => {
-  const r = await student("/api/auth/sign-up/email", { method: "POST", json: { name: "Amira Test", email: `amira-${stamp}@ecole.test`, password: "student-pass-123", level: "A1", lang: "en" } });
+  const r = await signup(student, { name: "Amira Test", email: `amira-${stamp}@ecole.test` });
   assert.equal(r.status, 200, r.text);
   const learn = await student("/learn");
   assert.match(learn.text, /Your teacher will approve your account/);
@@ -79,6 +94,11 @@ await step("a student cannot make themselves a teacher", async () => {
   assert.equal(home.location, "/learn", "still a student");
   const learn = await sneaky("/learn");
   assert.match(learn.text, /Your teacher will approve your account/, "still waiting");
+});
+
+await step("picking Teacher without a code is refused", async () => {
+  const r = await signup(client(), { name: "No Code", email: `nocode-${stamp}@ecole.test` }, { accountType: "teacher" });
+  assert.equal(r.status, 403, r.text);
 });
 
 await step("a student cannot open the teacher page", async () => {
@@ -141,6 +161,43 @@ await step("the interface switches to French", async () => {
 await step("a post from another site is refused", async () => {
   const res = await fetch(`${BASE}/lang`, { method: "POST", headers: { Origin: "https://evil.example", "Content-Type": "application/x-www-form-urlencoded" }, body: "lang=fr", redirect: "manual" });
   assert.equal(res.status, 403);
+});
+
+const it = client();
+await step("IT signs up with the IT code and sees health, data, traffic and accounts", async () => {
+  const r = await signup(it, { name: "IT Test", email: `it-${stamp}@ecole.test` }, { accountType: "it", code: IT_CODE });
+  assert.equal(r.status, 200, r.text);
+  assert.equal((await it("/")).location, "/system");
+  const page = await it("/system");
+  assert.match(page.text, /Traffic/);
+  assert.match(page.text, /Wrong codes/);
+  assert.match(page.text, /Amira Test/);
+});
+
+await step("the teacher sees health only, not accounts", async () => {
+  const page = await teacher("/system");
+  assert.equal(page.status, 200);
+  assert.doesNotMatch(page.text, /Amira Test/);
+  const r = await teacher(`/system/accounts/${studentId}`, { method: "POST", form: { role: "teacher", status: "approved" } });
+  assert.equal(r.location, "/");
+});
+
+await step("IT turns the student's account off: signed out and blocked", async () => {
+  const r = await it(`/system/accounts/${studentId}`, { method: "POST", form: { role: "student", status: "disabled" } });
+  assert.equal(r.status, 302);
+  const ask = await student("/api/ask", { method: "POST", json: { question: "Still there?" } });
+  assert.notEqual(ask.status, 200);
+  const signin = client();
+  await signin("/api/auth/sign-in/email", { method: "POST", json: { email: `amira-${stamp}@ecole.test`, password: "long-pass-1234" } });
+  const page = await signin("/learn");
+  assert.equal(page.status, 403);
+  assert.match(page.text, /This account is turned off|Ce compte est désactivé/); // the student chose French earlier
+});
+
+await step("IT cannot change their own account (no lock-out)", async () => {
+  const page = await it("/system");
+  const myId = page.text.split('class="row-item"').find((r) => r.includes("IT Test"));
+  assert.ok(myId && !myId.includes("/system/accounts/"), "no form on your own row");
 });
 
 console.log(process.exitCode ? "\nSome steps failed." : "\nAll steps passed.");

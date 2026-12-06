@@ -63,10 +63,9 @@ services:
       OTARI_SERVICE_KEY: ${OTARI_SERVICE_KEY:-}      # created in Otari's dashboard after the first start
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set it in .env}
       BETTER_AUTH_URL: ${PUBLIC_URL:-http://localhost:3000}
-      ADMIN_EMAIL: ${ADMIN_EMAIL:?set it in .env}         # this account becomes the teacher
-      IT_EMAIL: ${IT_EMAIL:-}                            # optional: this account sees only the System page
       OTARI_MODEL: llamacpp:qwen3-4b
-      STAFF_SIGNUP_CODE: ${STAFF_SIGNUP_CODE:-}  # teacher/IT sign up only via /signup?code=...
+      TEACHER_CODE: ${TEACHER_CODE:-}        # institution code for teacher accounts (empty = closed)
+      IT_CODE: ${IT_CODE:-}                  # institution code for IT accounts (empty = closed)
       PROXY_KEY: ${PROXY_KEY:-}              # shared with the Worker; empty = no check (local use)
     volumes:
       - app-data:/data

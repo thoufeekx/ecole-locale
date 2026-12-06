@@ -1,7 +1,7 @@
 // The front-door lock: accounts, passwords and sessions, by Better Auth (MIT).
 // We never handle passwords ourselves. We add five fields to each account:
-//   role   student | teacher | it      (set by us, never by the person signing up)
-//   status pending | approved | rejected (a teacher approves students)
+//   role   student | teacher | it      (set by us: staff need the institution code)
+//   status pending | approved | rejected | disabled (teacher approves students; IT can disable anyone)
 //   level  A1 | A2 | B1 | B2           (chosen at sign-up, the teacher can change it)
 //   lang   en | fr                     (interface language)
 //   dailyLimit                          (questions per day, set by the teacher)
@@ -9,18 +9,37 @@ import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { getMigrations } from "better-auth/db/migration";
 import { timingSafeEqual } from "node:crypto";
-import { db } from "./db.ts";
+import { countTraffic, db } from "./db.ts";
 
 const baseURL = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
-const teacherEmail = (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
-const itEmail = (process.env.IT_EMAIL ?? "").trim().toLowerCase();
-// On a public address an email alone proves nothing (we send no confirmation emails), so the
-//   teacher and IT accounts can only be created with the secret sign-up code: /signup?code=...
-const staffCode = (process.env.STAFF_SIGNUP_CODE ?? "").trim();
-function codeOk(given: unknown): boolean {
-  if (!staffCode) return true; // local use, no code set
-  const a = Buffer.from(String(given ?? "")), b = Buffer.from(staffCode);
+// Staff accounts are created with an institution code, one per role, set by the school in .env.
+//   Teacher code -> teacher account, approved at once. IT code -> IT account, approved at once.
+//   No code -> student account, waiting for a teacher's approval.
+//   An email alone proves nothing on a public site (we send no confirmation emails), so the code is the proof.
+const CODES = { teacher: (process.env.TEACHER_CODE ?? "").trim(), it: (process.env.IT_CODE ?? "").trim() };
+function codeMatches(role: "teacher" | "it", given: unknown): boolean {
+  const want = CODES[role];
+  if (!want) return false; // no code set = staff sign-up closed for that role
+  const a = Buffer.from(String(given ?? "").trim()), b = Buffer.from(want);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+// Guessing guard: 5 wrong codes from one address = locked out for 15 minutes. Kept in memory only.
+const fails = new Map<string, { n: number; until: number }>();
+const LOCK_AFTER = 5, LOCK_MS = 15 * 60 * 1000;
+export function clientIp(h?: Headers | null): string {
+  return h?.get("x-client-ip") || h?.get("cf-connecting-ip") || "local";
+}
+function lockedOut(ip: string): boolean {
+  const f = fails.get(ip);
+  if (!f) return false;
+  if (f.until && Date.now() > f.until) { fails.delete(ip); return false; }
+  return f.n >= LOCK_AFTER;
+}
+function recordFail(ip: string): void {
+  const f = fails.get(ip) ?? { n: 0, until: 0 };
+  f.n += 1;
+  if (f.n >= LOCK_AFTER) f.until = Date.now() + LOCK_MS;
+  fails.set(ip, f);
 }
 
 export const LEVELS = ["A1", "A2", "B1", "B2"] as const;
@@ -55,17 +74,22 @@ export const auth = betterAuth({
         // Decide the role here, on the server: a person can't make themselves a teacher.
         before: async (user, ctx) => {
           const u = user as typeof user & { level?: string; lang?: string };
-          const email = u.email.toLowerCase();
           const level = (LEVELS as readonly string[]).includes(u.level ?? "") ? u.level : "A1";
           const lang = u.lang === "fr" ? "fr" : "en";
-          const isStaff = (teacherEmail && email === teacherEmail) || (itEmail && email === itEmail);
-          if (isStaff && !codeOk((ctx?.body as { code?: unknown } | undefined)?.code))
-            throw new APIError("FORBIDDEN", { message: "This email needs the staff sign-up link." });
-          if (teacherEmail && email === teacherEmail)
-            return { data: { ...u, level, lang, role: "teacher", status: "approved" } };
-          if (itEmail && email === itEmail)
-            return { data: { ...u, level, lang, role: "it", status: "approved" } };
-          return { data: { ...u, level, lang, role: "student", status: "pending" } };
+          const body = (ctx?.body ?? {}) as { accountType?: unknown; code?: unknown };
+          const type = body.accountType === "teacher" || body.accountType === "it" ? body.accountType : "student";
+          if (type === "student") return { data: { ...u, level, lang, role: "student", status: "pending" } };
+          const ip = clientIp(ctx?.headers ?? ctx?.request?.headers);
+          if (lockedOut(ip)) {
+            countTraffic("bad_code");
+            throw new APIError("TOO_MANY_REQUESTS", { message: "Too many wrong codes. Try again in 15 minutes." });
+          }
+          if (!codeMatches(type, body.code)) {
+            recordFail(ip);
+            countTraffic("bad_code");
+            throw new APIError("FORBIDDEN", { message: "That institution code is not right." });
+          }
+          return { data: { ...u, level, lang, role: type, status: "approved" } };
         },
       },
     },
@@ -80,7 +104,7 @@ export async function migrate(): Promise<void> {
 
 export type Person = {
   id: string; name: string; email: string;
-  role: "student" | "teacher" | "it"; status: "pending" | "approved" | "rejected";
+  role: "student" | "teacher" | "it"; status: "pending" | "approved" | "rejected" | "disabled";
   level: Level; lang: Lang; dailyLimit: number;
 };
 
