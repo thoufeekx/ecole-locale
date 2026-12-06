@@ -12,9 +12,11 @@ function Layout(props: { lang: Lang; person?: Person | null; title: string; chil
   return (
     <>
     {raw("<!DOCTYPE html>")}
-    <html lang={lang}>
+    {/* translate="no": browsers must not auto-translate a French lesson into English (NOTES 21). */}
+    <html lang={lang} translate="no">
       <head>
         <meta charset="utf-8" />
+        <meta name="google" content="notranslate" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{`${props.title} · École locale`}</title>
         <link rel="stylesheet" href="/static/style.css" />
@@ -64,7 +66,7 @@ export function Landing({ lang }: { lang: Lang }) {
   );
 }
 
-export function SignUp({ lang }: { lang: Lang }) {
+export function SignUp({ lang, code }: { lang: Lang; code?: string }) {
   return (
     <Layout lang={lang} title={t(lang, "createAccount")}>
       <section class="card narrow">
@@ -81,6 +83,7 @@ export function SignUp({ lang }: { lang: Lang }) {
             ))}
             <small>{t(lang, "levelHelp")}</small>
           </fieldset>
+          {code ? <input type="hidden" name="code" value={code} /> : null}
           <p class="error" role="alert" hidden></p>
           <button class="btn primary wide" type="submit">{t(lang, "createAccount")}</button>
         </form>

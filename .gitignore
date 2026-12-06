@@ -5,3 +5,5 @@ dist/
 
 # Screenshots that show personal details (email, keys): kept local
 docs/evidence/private/
+tunnel/
+.wrangler/

@@ -7,10 +7,12 @@ const BASE = process.env.BASE ?? "http://127.0.0.1:3001";
 const ORIGIN = process.env.ORIGIN ?? BASE;
 const stamp = Date.now();
 
+let clients = 0;
 function client() {
   const jar = new Map();
+  const ip = `10.9.0.${++clients}`; // each test person has their own address, like real visitors (rate limits are per address)
   return async function req(path, { method = "GET", json, form } = {}) {
-    const headers = { Origin: ORIGIN, Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") };
+    const headers = { Origin: ORIGIN, "x-client-ip": ip, Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") };
     let body;
     if (json) { headers["Content-Type"] = "application/json"; body = JSON.stringify(json); }
     if (form) { headers["Content-Type"] = "application/x-www-form-urlencoded"; body = new URLSearchParams(form).toString(); }
@@ -38,8 +40,21 @@ await step("home page renders in English", async () => {
   assert.match(r.text, /Create account/);
 });
 
+const STAFF_CODE = process.env.STAFF_CODE ?? "";
+if (STAFF_CODE) await step("nobody can take the teacher's email without the staff code", async () => {
+  const thief = client();
+  const r = await thief("/api/auth/sign-up/email", { method: "POST", json: { name: "Thief", email: "teacher@ecole.test", password: "thief-pass-1234", code: "wrong" } });
+  assert.equal(r.status, 403, r.text);
+});
+
+await step("security headers are on every page", async () => {
+  const res = await fetch(BASE + "/");
+  assert.match(res.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  assert.equal(res.headers.get("x-frame-options"), "DENY");
+});
+
 await step("teacher signs up and lands on the class page", async () => {
-  const r = await teacher("/api/auth/sign-up/email", { method: "POST", json: { name: "Prof Test", email: "teacher@ecole.test", password: "teacher-pass-123", level: "A1", lang: "en" } });
+  const r = await teacher("/api/auth/sign-up/email", { method: "POST", json: { name: "Prof Test", email: "teacher@ecole.test", password: "teacher-pass-123", level: "A1", lang: "en", ...(STAFF_CODE ? { code: STAFF_CODE } : {}) } });
   assert.equal(r.status, 200, r.text);
   const home = await teacher("/");
   assert.equal(home.location, "/teacher");

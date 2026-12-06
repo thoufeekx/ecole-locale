@@ -1,0 +1,9 @@
+name = "ecole-locale"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [{ pattern = "ecole.thoufeekxlabs.com", custom_domain = true }]
+
+[vars]
+ORIGIN = "https://ecole-origin.everythingduo.com"
+# PROXY_KEY is a secret: wrangler secret put PROXY_KEY

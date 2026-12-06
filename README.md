@@ -11,6 +11,8 @@ step by step where the measurements said so. Built on a 2016 Dell Latitude E7470
 > A1/A2 and in French at B1/B2, and every answer's cost is counted per student. 14 of 14
 > end-to-end test steps pass ([`tests/api/flow.test.mjs`](tests/api/flow.test.mjs)).
 
+**Live demo:** https://ecole.thoufeekxlabs.com (served from the 2016 laptop through a Cloudflare Tunnel; see [deploy/README.md](deploy/README.md)).
+
 ## What runs
 
 ```

@@ -6,12 +6,22 @@
 //   lang   en | fr                     (interface language)
 //   dailyLimit                          (questions per day, set by the teacher)
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { getMigrations } from "better-auth/db/migration";
+import { timingSafeEqual } from "node:crypto";
 import { db } from "./db.ts";
 
 const baseURL = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 const teacherEmail = (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
 const itEmail = (process.env.IT_EMAIL ?? "").trim().toLowerCase();
+// On a public address an email alone proves nothing (we send no confirmation emails), so the
+//   teacher and IT accounts can only be created with the secret sign-up code: /signup?code=...
+const staffCode = (process.env.STAFF_SIGNUP_CODE ?? "").trim();
+function codeOk(given: unknown): boolean {
+  if (!staffCode) return true; // local use, no code set
+  const a = Buffer.from(String(given ?? "")), b = Buffer.from(staffCode);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 export const LEVELS = ["A1", "A2", "B1", "B2"] as const;
 export type Level = (typeof LEVELS)[number];
@@ -21,8 +31,15 @@ export const auth = betterAuth({
   database: db,
   secret: process.env.BETTER_AUTH_SECRET,
   baseURL,
-  trustedOrigins: [baseURL],
+  // The public address, plus localhost for checks on the machine itself.
+  trustedOrigins: [...new Set([baseURL, "http://localhost:3000"])],
+  // Behind the tunnel every request comes from Cloudflare: read the visitor's real address
+  //   (set by our Worker, which the app insists on, see server.ts) so rate limits are per person.
+  advanced: { ipAddress: { ipAddressHeaders: ["x-client-ip", "cf-connecting-ip"] } },
   emailAndPassword: { enabled: true, minPasswordLength: 8, autoSignIn: true },
+  // Slow down password guessing: on always, not only in production mode. Sign-in and sign-up get
+  //   Better Auth's own stricter limits on top (a few tries per 10 seconds per address).
+  rateLimit: { enabled: true, window: 60, max: 100, storage: "memory" },
   user: {
     additionalFields: {
       role: { type: "string", defaultValue: "student", input: false },
@@ -36,11 +53,14 @@ export const auth = betterAuth({
     user: {
       create: {
         // Decide the role here, on the server: a person can't make themselves a teacher.
-        before: async (user) => {
+        before: async (user, ctx) => {
           const u = user as typeof user & { level?: string; lang?: string };
           const email = u.email.toLowerCase();
           const level = (LEVELS as readonly string[]).includes(u.level ?? "") ? u.level : "A1";
           const lang = u.lang === "fr" ? "fr" : "en";
+          const isStaff = (teacherEmail && email === teacherEmail) || (itEmail && email === itEmail);
+          if (isStaff && !codeOk((ctx?.body as { code?: unknown } | undefined)?.code))
+            throw new APIError("FORBIDDEN", { message: "This email needs the staff sign-up link." });
           if (teacherEmail && email === teacherEmail)
             return { data: { ...u, level, lang, role: "teacher", status: "approved" } };
           if (itEmail && email === itEmail)

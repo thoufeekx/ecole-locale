@@ -4,6 +4,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { getCookie, setCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
+import { secureHeaders } from "hono/secure-headers";
 import { readFileSync } from "node:fs";
 import { auth, currentPerson, migrate, LEVELS, type Lang, type Level, type Person } from "./auth.ts";
 import { db, lessonsDone, markLessonDone, questionsToday, saveAnswer } from "./db.ts";
@@ -14,6 +15,26 @@ import { Landing, LessonPage, SignIn, SignUp, StudentHome, System, Teacher, Wait
 await migrate();
 const app = new Hono<{ Variables: { person: Person | null; lang: Lang } }>();
 
+// Browser safety rules on every page: only our own scripts, styles and forms; no framing;
+//   no referrer sent to other sites; HTTPS only. (One CSS file, one JS file, no outside requests: see pages.tsx.)
+app.use("*", secureHeaders({
+  contentSecurityPolicy: {
+    defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'"], imgSrc: ["'self'", "data:"],
+    connectSrc: ["'self'"], formAction: ["'self'"], frameAncestors: ["'none'"], baseUri: ["'none'"], objectSrc: ["'none'"],
+  },
+  referrerPolicy: "same-origin",   // our own pages only (the language switch returns you to the same page)
+  xFrameOptions: "DENY",
+}));
+
+// Public traffic must come through our Worker on the public address (deploy/worker.js).
+//   Anything that reached us through Cloudflare (it adds cf-ray) without the Worker's key gets a 404,
+//   so the tunnel's hidden origin name can't be used as a back door. Local requests are not affected.
+const PROXY_KEY = process.env.PROXY_KEY ?? "";
+app.use("*", async (c, next) => {
+  if (PROXY_KEY && c.req.header("cf-ray") && c.req.header("x-proxy-key") !== PROXY_KEY) return c.text("Not found", 404);
+  await next();
+});
+
 // The door lock's own routes (sign-up, sign-in, sign-out).
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 
@@ -21,7 +42,7 @@ app.use("/static/*", serveStatic({ root: "./web", rewriteRequestPath: (p) => p.r
 app.get("/health", (c) => c.text("ok"));
 
 // Our own forms only accept posts from our own pages.
-app.use("*", csrf({ origin: process.env.BETTER_AUTH_URL ?? "http://localhost:3000" }));
+app.use("*", csrf({ origin: [...new Set([process.env.BETTER_AUTH_URL ?? "http://localhost:3000", "http://localhost:3000"])] }));
 
 // Who is this, and which language? (a signed-in person's choice wins over the cookie)
 app.use("*", async (c, next) => {
@@ -47,7 +68,7 @@ app.get("/", (c) => {
   if (p.role === "it") return c.redirect("/system");
   return c.redirect("/learn");
 });
-app.get("/signup", (c) => c.html(SignUp({ lang: c.get("lang") })));
+app.get("/signup", (c) => c.html(SignUp({ lang: c.get("lang"), code: c.req.query("code")?.slice(0, 100) })));
 app.get("/signin", (c) => c.html(SignIn({ lang: c.get("lang") })));
 
 // ---------- students ----------
