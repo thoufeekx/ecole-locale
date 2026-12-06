@@ -53,7 +53,7 @@ Raw evidence: [`docs/evidence/`](docs/evidence/).
 Needs Docker with Compose, about 4 GB of free memory and 3 GB of disk.
 
 ```bash
-git clone <this repo> && cd ecole-locale
+git clone https://github.com/thoufeekx/ecole-locale && cd ecole-locale
 cp .env.example .env
 for k in OTARI_MASTER_KEY OTARI_PROVIDER_USER_IDENTIFIER_KEY BETTER_AUTH_SECRET; do
   sed -i "s/^$k=.*/$k=$(openssl rand -hex 32)/" .env; done
@@ -64,7 +64,7 @@ docker compose up -d model-server-light otari logs
 First start downloads the model (2.5 GB). Then run the French test:
 
 ```bash
-docker run --rm -i --network ecole_default python:3.12-alpine \
+docker run --rm -i --network ecole-locale_default python:3.12-alpine \
   python3 - http://model-server-light:8000 < scripts/french_test.py
 ```
 
