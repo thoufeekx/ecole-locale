@@ -1,0 +1,7 @@
+.env
+node_modules/
+dist/
+*.db
+
+# Screenshots that show personal details (email, keys): kept local
+docs/evidence/private/
