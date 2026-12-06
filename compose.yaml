@@ -1,0 +1,132 @@
+# École locale: a small French school's own AI tutor, on hardware it owns.
+#
+#   browser -> tunnel -> app (login, approval, tutor) -> otari (budget, cost) -> model-server (Cairn's CPU recipe)
+#
+# Every part has a memory and CPU ceiling, so an 8 GB laptop never freezes.
+# Only the app is reachable from outside (through the tunnel). Otari's dashboard
+# is on 127.0.0.1 for the IT person. The model server is reachable only inside.
+
+# One log rule for every service: at most 3 files of 10 MB, oldest thrown away.
+# Docker's default keeps logs forever and can fill the disk.
+x-logging: &small-logs
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  model-server:
+    # Cairn's published recipe: cpu-any/MiniCPM5-1B/openbmb/vllm (opencairn.ai/recipes.html)
+    image: vllm/vllm-openai-cpu:v0.30.0
+    shm_size: 4gb
+    environment:
+      VLLM_CPU_KVCACHE_SPACE: "1"          # GiB. Recipe default is 2. Small-machine value, to measure.
+    volumes:
+      - ${MODEL_CONFIG:-./model/minicpm5-1b.yaml}:/config.yaml:ro   # swap the brain: MODEL_CONFIG=./model/qwen3-1.7b.yaml
+      - hf-cache:/root/.cache/huggingface
+    command: ["--config", "/config.yaml"]
+    profiles: ["vllm"]                     # Cairn's recipe, kept for the comparison: --profile vllm
+    cpus: 3                                # leave 1 of the 4 threads for the rest of the laptop
+    mem_limit: 6g                          # was 5g: Qwen3-1.7B was killed at 5.2 GB (NOTES 11, 12)
+    memswap_limit: 6g                      # same number = no swap for the oven: fail fast, never fill the laptop's swap
+    restart: on-failure:3                  # was unless-stopped: at most 3 tries, never an endless crash loop
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/models', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20m                    # first start compiles for this CPU: 6 to 10 minutes on a 2016 laptop
+      retries: 3
+    logging: *small-logs
+
+  otari:
+    # Mozilla.ai's open-source gateway: keys, per-student budgets, usage and cost.
+    image: docker.io/mzdotai/otari:latest
+    command: ["otari", "serve", "--config", "/app/config.yml"]
+    environment:
+      OTARI_MASTER_KEY: ${OTARI_MASTER_KEY:?set it in .env}
+      OTARI_PROVIDER_USER_IDENTIFIER_KEY: ${OTARI_PROVIDER_USER_IDENTIFIER_KEY:?set it in .env}
+    volumes:
+      - ./otari/config.yml:/app/config.yml:ro
+      - otari-data:/data
+    ports:
+      - "127.0.0.1:8080:8000"              # dashboard for IT only; reach it with ssh -L 8080:127.0.0.1:8080
+    depends_on:
+      - model-server-light
+    cpus: 0.5
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *small-logs
+
+  app:
+    # Our app: the front door for students and the teacher. TypeScript, MIT license.
+    build: ./app
+    environment:
+      OTARI_URL: http://otari:8000/api/v1
+      OTARI_SERVICE_KEY: ${OTARI_SERVICE_KEY:-}      # created in Otari's dashboard after the first start
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set it in .env}
+      BETTER_AUTH_URL: ${PUBLIC_URL:-http://localhost:3000}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?set it in .env}
+    volumes:
+      - app-data:/data
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - otari
+    cpus: 0.5
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *small-logs
+
+  tunnel:
+    # Public HTTPS address without opening the home router. Starts only with: docker compose --profile public up -d
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    profiles: ["public"]
+    depends_on:
+      - app
+    cpus: 0.25
+    mem_limit: 128m
+    restart: unless-stopped
+    logging: *small-logs
+
+  model-server-light:
+    # llama.cpp (MIT): one small process, runs 4-bit models. Tested against Cairn's vLLM recipe (NOTES 16+).
+    # The default oven (NOTES 17). Never run it at the same time as the vLLM one.
+    image: ghcr.io/ggml-org/llama.cpp:server
+    # Thinking is switched off by the app ("/no_think" in its system message), because Otari
+    #   does not pass the per-request switch (NOTES 18).
+    command: ["-hf", "Qwen/Qwen3-4B-GGUF:Q4_K_M", "--alias", "qwen3-4b", "--jinja", "-c", "8192",
+              "-t", "3", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:                           # the image checks port 8080; we serve on 8000 (NOTES 18)
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    environment:
+      LLAMA_CACHE: /models                 # its own locker room
+    volumes:
+      - light-models:/models
+    cpus: 3
+    mem_limit: 5g
+    memswap_limit: 5g                      # no swap: fail fast
+    restart: on-failure:3
+    logging: *small-logs
+
+  logs:
+    # Dozzle (MIT): a live web page of every container's logs. Reads, stores nothing.
+    # Dell only. From the Mac: ssh -L 8888:localhost:8888 dell, then http://localhost:8888
+    image: amir20/dozzle:latest
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro   # powerful socket: never expose this service
+    ports:
+      - "127.0.0.1:8888:8080"
+    cpus: 0.1
+    mem_limit: 64m
+    logging: *small-logs
+    restart: unless-stopped
+
+volumes:
+  hf-cache:
+  light-models:
+  otari-data:
+  app-data:
