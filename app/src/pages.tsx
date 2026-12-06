@@ -6,6 +6,14 @@ import type { Lang, Level, Person } from "./auth.ts";
 import { LEVELS } from "./auth.ts";
 import type { Lesson } from "./curriculum.ts";
 import { t } from "./i18n.ts";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+// A fingerprint of the CSS and JS, added to their links: a new version gets a new link,
+//   so browsers never keep using an old copy after an update (NOTES 23).
+const ASSET_V = createHash("sha256")
+  .update(readFileSync(new URL("../web/style.css", import.meta.url))).update(readFileSync(new URL("../web/app.js", import.meta.url)))
+  .digest("hex").slice(0, 10);
 
 function Layout(props: { lang: Lang; person?: Person | null; title: string; children: Child }) {
   const { lang, person } = props;
@@ -19,8 +27,8 @@ function Layout(props: { lang: Lang; person?: Person | null; title: string; chil
         <meta name="google" content="notranslate" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{`${props.title} · École locale`}</title>
-        <link rel="stylesheet" href="/static/style.css" />
-        <script src="/static/app.js" defer></script>
+        <link rel="stylesheet" href={`/static/style.css?v=${ASSET_V}`} />
+        <script src={`/static/app.js?v=${ASSET_V}`} defer></script>
       </head>
       <body>
         <header class="top">

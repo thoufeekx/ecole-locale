@@ -45,6 +45,7 @@ app.on(["GET", "POST"], "/api/auth/*", async (c) => {
   return res;
 });
 
+app.use("/static/*", async (c, next) => { await next(); c.header("Cache-Control", "public, max-age=31536000, immutable"); });
 app.use("/static/*", serveStatic({ root: "./web", rewriteRequestPath: (p) => p.replace(/^\/static/, "") }));
 app.get("/health", (c) => c.text("ok"));
 

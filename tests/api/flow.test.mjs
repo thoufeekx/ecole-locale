@@ -38,6 +38,7 @@ await step("home page renders in English", async () => {
   assert.equal(r.status, 200);
   assert.match(r.text, /^<!DOCTYPE html>/);
   assert.match(r.text, /Create account/);
+  assert.match(r.text, /\/static\/style\.css\?v=[0-9a-f]{10}/, "styles carry a version, so updates reach every browser");
 });
 
 const TEACHER_CODE = process.env.TEACHER_CODE ?? "11112222";
