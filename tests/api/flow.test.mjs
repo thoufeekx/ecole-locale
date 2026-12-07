@@ -50,6 +50,8 @@ await step("the How it's built page maps the app onto Cairn's architecture", asy
   assert.equal(r.status, 200);
   assert.match(r.text, /Model Gateway/);
   assert.match(r.text, /Hardware-to-Model Selector/);
+  assert.match(r.text, /Selected/, "the tested-parts table marks the pick");
+  assert.match(r.text, /Starter recipes/, "the roadmap table is there");
 });
 
 await step("security headers are on every page", async () => {

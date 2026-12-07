@@ -523,77 +523,239 @@ export function System(p: { lang: Lang; person: Person; h: Health; it?: ItData }
 
 const STATUS_KEYS = ["pending", "approved", "rejected", "disabled"] as const;
 
-// ---------- How it's built: École locale on Cairn's reference architecture (Mozilla.ai x Mila) ----------
-type Box = { name: string; state: "yes" | "part" | "no"; what: { en: string; fr: string } };
-type Layer = { name: string; boxes: Box[] };
-const ARCH: Layer[] = [
-  { name: "Model Access", boxes: [
-    { name: "Model Gateway", state: "yes", what: { en: "Otari (Mozilla.ai): every question goes through it. Per-student budget and cost.", fr: "Otari (Mozilla.ai) : chaque question passe par lui. Budget et coût par élève." } },
-    { name: "Model Server", state: "yes", what: { en: "llama.cpp with Qwen3-4B, 4-bit, 3.35 GB. Cairn's vLLM recipe measured first as the baseline.", fr: "llama.cpp avec Qwen3-4B en 4 bits, 3,35 Go. La recette vLLM de Cairn mesurée d'abord." } },
-  ] },
-  { name: "Persistence", boxes: [
-    { name: "Agent Memory System", state: "yes", what: { en: "Each chat is kept in the student's own browser, never on the server. Lesson progress in SQLite.", fr: "Chaque discussion reste dans le navigateur de l'élève, jamais sur le serveur. Progrès en SQLite." } },
-    { name: "Semantic Search System", state: "no", what: { en: "Not needed yet: 12 lessons fit in the prompt.", fr: "Pas encore utile : 12 leçons tiennent dans le prompt." } },
-  ] },
-  { name: "Registry", boxes: [
-    { name: "Prompt Registry", state: "part", what: { en: "Tutor rules per level (A1 to B2) and the 12-lesson curriculum, versioned in git.", fr: "Règles du tuteur par niveau et programme de 12 leçons, versionnés dans git." } },
-    { name: "Model Registry", state: "part", what: { en: "Model files in model/*.yaml and per-model pricing in Otari; one line swaps the model.", fr: "Modèles dans model/*.yaml et prix par modèle dans Otari ; une ligne change le modèle." } },
-  ] },
-  { name: "Agent Runtime and Tool Access", boxes: [
-    { name: "Sandbox, Tool Server, Tool Gateway, Skill and Tool Registries", state: "no", what: { en: "Left out on purpose: the tutor talks, it calls no tools. On 8 GB, every extra service costs memory and is one more way in.", fr: "Laissés de côté exprès : le tuteur parle, il n'utilise pas d'outils. Sur 8 Go, chaque service coûte de la mémoire et ouvre une porte de plus." } },
-  ] },
-  { name: "Security", boxes: [
-    { name: "Identity and Access Management", state: "yes", what: { en: "Better Auth. Roles: student, teacher, IT. Staff need an institution code; students wait for a teacher. Lock-out after 5 wrong codes.", fr: "Better Auth. Rôles élève, prof, TI. Code d'établissement pour le personnel ; les élèves attendent un prof." } },
-    { name: "Guardrails", state: "part", what: { en: "Daily question limit, daily budget, short answers, tutor rules per level, \"AI helper\" label, strict browser security headers.", fr: "Limite par jour, budget par jour, réponses courtes, règles par niveau, étiquette « aide IA », en-têtes de sécurité stricts." } },
-  ] },
-  { name: "Observability", boxes: [
-    { name: "Telemetry Collection", state: "yes", what: { en: "Visits, sign-ins, failed sign-ins, wrong codes per day: counts only, no addresses. Container logs in Dozzle (local only).", fr: "Visites, connexions, échecs, mauvais codes par jour : des comptes seulement. Journaux dans Dozzle (local)." } },
-    { name: "Cost & Usage Analytics", state: "yes", what: { en: "Otari counts tokens and cost per answer; the teacher sees cost per student, IT sees cost per day and per level.", fr: "Otari compte jetons et coût par réponse ; le prof voit le coût par élève, la TI par jour et par niveau." } },
-    { name: "Agent Tracing", state: "part", what: { en: "Each answer: level, lesson, tokens in and out, wait time, cost. Shown on the IT page.", fr: "Chaque réponse : niveau, leçon, jetons, attente, coût. Sur la page TI." } },
-  ] },
-  { name: "Control Plane", boxes: [
-    { name: "Admin Console", state: "yes", what: { en: "Teacher page (approve students, levels, limits, cost) and IT page (health, charts, accounts).", fr: "Page prof (approuver, niveaux, limites, coût) et page TI (santé, graphiques, comptes)." } },
-    { name: "Deployment & Lifecycle", state: "yes", what: { en: "Docker Compose with memory caps and restart rules. Public through a Cloudflare Tunnel: no open port at the school.", fr: "Docker Compose avec limites de mémoire. Public par un tunnel Cloudflare : aucun port ouvert à l'école." } },
-    { name: "Policy & Tenancy", state: "part", what: { en: "Per-student budget and rate limit in Otari, daily limits set by the teacher. One school per install.", fr: "Budget et limite par élève dans Otari, limites fixées par le prof. Une école par installation." } },
-    { name: "Hardware-to-Model Selector", state: "part", what: { en: "Measured by hand on this 2016 laptop: 1B to 4B models, memory and French quality (METRICS.md).", fr: "Mesuré à la main sur ce portable de 2016 : modèles de 1 à 4 milliards, mémoire et qualité du français." } },
-  ] },
+// ---------- How it's built: École locale drawn on Cairn's reference stack (Mozilla.ai x Mila) ----------
+// Same layers and boxes as Cairn's stack page; each box says what fills it here, coloured by state.
+type Tx = { en: string; fr: string };
+type State = "yes" | "part" | "no";
+type Box = { state: State; short: Tx; what: Tx };
+const NO_TOOLS: Tx = { en: "Not needed: the tutor calls no tools", fr: "Pas utile : aucun outil" };
+const NO_TOOLS_WHY: Tx = {
+  en: "Left out on purpose: the tutor talks, it calls no tools. On 8 GB, every extra service costs memory and is one more way in.",
+  fr: "Laissé de côté exprès : le tuteur parle, il n'utilise pas d'outils. Sur 8 Go, chaque service coûte de la mémoire et ouvre une porte de plus.",
+};
+const BOX: Record<string, Box> = {
+  "Local Tool Server": { state: "no", short: NO_TOOLS, what: NO_TOOLS_WHY },
+  "Sandbox": { state: "no", short: NO_TOOLS, what: NO_TOOLS_WHY },
+  "Semantic Search System": { state: "no", short: { en: "Not needed yet", fr: "Pas encore utile" },
+    what: { en: "Not needed yet: 12 lessons fit in the prompt.", fr: "Pas encore utile : 12 leçons tiennent dans le prompt." } },
+  "Agent Memory System": { state: "yes", short: { en: "Chats kept in the student's browser", fr: "Discussions dans le navigateur" },
+    what: { en: "Each chat is kept in the student's own browser, never on the server, and wiped on sign-out. Lesson progress in SQLite.", fr: "Chaque discussion reste dans le navigateur de l'élève, jamais sur le serveur, effacée à la déconnexion. Progrès en SQLite." } },
+  "Model Gateway": { state: "yes", short: { en: "Otari (Mozilla.ai)", fr: "Otari (Mozilla.ai)" },
+    what: { en: "Otari: every question goes through it. One key and one budget per student, cost per answer.", fr: "Otari : chaque question passe par lui. Une clé et un budget par élève, coût par réponse." } },
+  "Model Server": { state: "yes", short: { en: "llama.cpp · Qwen3-4B 4-bit", fr: "llama.cpp · Qwen3-4B 4 bits" },
+    what: { en: "llama.cpp with Qwen3-4B in 4-bit, 3.35 GB of memory. Picked after testing Cairn's vLLM CPU recipe (table below).", fr: "llama.cpp avec Qwen3-4B en 4 bits, 3,35 Go de mémoire. Choisi après avoir testé la recette vLLM CPU de Cairn (tableau plus bas)." } },
+  "Tool Gateway": { state: "no", short: NO_TOOLS, what: NO_TOOLS_WHY },
+  "Tool Server": { state: "no", short: NO_TOOLS, what: NO_TOOLS_WHY },
+  "Skill Registry": { state: "no", short: NO_TOOLS, what: NO_TOOLS_WHY },
+  "Prompt Registry": { state: "part", short: { en: "Tutor rules + lessons, in git", fr: "Règles + leçons, dans git" },
+    what: { en: "Tutor rules per level (A1 to B2) and the 12-lesson curriculum, versioned in git.", fr: "Règles du tuteur par niveau et programme de 12 leçons, versionnés dans git." } },
+  "Model Registry": { state: "part", short: { en: "model/*.yaml + Otari prices", fr: "model/*.yaml + prix Otari" },
+    what: { en: "Model files in model/*.yaml and per-model pricing in Otari; one line swaps the model.", fr: "Modèles dans model/*.yaml et prix par modèle dans Otari ; une ligne change le modèle." } },
+  "Tool Registry": { state: "no", short: NO_TOOLS, what: NO_TOOLS_WHY },
+  "Identity and Access Management": { state: "yes", short: { en: "Better Auth · 3 roles · institution codes", fr: "Better Auth · 3 rôles · codes" },
+    what: { en: "Better Auth. Roles: student, teacher, IT. Staff need an institution code; students wait for a teacher. Lock-out after 5 wrong codes.", fr: "Better Auth. Rôles élève, prof, TI. Code d'établissement pour le personnel ; les élèves attendent un prof. Blocage après 5 mauvais codes." } },
+  "Guardrails": { state: "part", short: { en: "Daily limits · budget · \"AI helper\" label", fr: "Limites · budget · « aide IA »" },
+    what: { en: "Daily question limit, daily budget, short answers, tutor rules per level, \"AI helper\" label, strict browser security headers. No PII filter yet.", fr: "Limite par jour, budget par jour, réponses courtes, règles par niveau, étiquette « aide IA », en-têtes de sécurité stricts. Pas encore de filtre de données personnelles." } },
+  "Registry Scanners": { state: "no", short: { en: "Not yet", fr: "Pas encore" },
+    what: { en: "Not yet: the model file comes from Qwen's official page, checked by hand.", fr: "Pas encore : le modèle vient de la page officielle de Qwen, vérifié à la main." } },
+  "Telemetry Collection": { state: "yes", short: { en: "Daily counts · container logs", fr: "Comptes par jour · journaux" },
+    what: { en: "Visits, sign-ins, failed sign-ins, wrong codes per day: counts only, no addresses. Container logs in Dozzle (local only).", fr: "Visites, connexions, échecs, mauvais codes par jour : des comptes seulement. Journaux dans Dozzle (local)." } },
+  "Cost & Usage Analytics": { state: "yes", short: { en: "Cost per student, per day, per level", fr: "Coût par élève, jour, niveau" },
+    what: { en: "Otari counts tokens and cost per answer; the teacher sees cost per student, IT sees cost per day and per level.", fr: "Otari compte jetons et coût par réponse ; le prof voit le coût par élève, la TI par jour et par niveau." } },
+  "Agent Tracing": { state: "part", short: { en: "Last 20 answers on the IT page", fr: "20 dernières réponses (TI)" },
+    what: { en: "Each answer: level, lesson, tokens in and out, wait time, cost. No names, no text. Shown on the IT page.", fr: "Chaque réponse : niveau, leçon, jetons, attente, coût. Ni nom ni texte. Sur la page TI." } },
+  "Admin Console": { state: "yes", short: { en: "Teacher page + IT page", fr: "Page prof + page TI" },
+    what: { en: "Teacher page (approve students, levels, limits, cost) and IT page (health, charts, accounts).", fr: "Page prof (approuver, niveaux, limites, coût) et page TI (santé, graphiques, comptes)." } },
+  "Deployment & Lifecycle": { state: "yes", short: { en: "Docker Compose · Cloudflare tunnel", fr: "Docker Compose · tunnel" },
+    what: { en: "Docker Compose with memory caps and restart rules. Public through a Cloudflare Tunnel: no open port at the school.", fr: "Docker Compose avec limites de mémoire. Public par un tunnel Cloudflare : aucun port ouvert à l'école." } },
+  "Policy & Tenancy": { state: "part", short: { en: "Budget per student · one school", fr: "Budget par élève · une école" },
+    what: { en: "Per-student budget and rate limit in Otari, daily limits set by the teacher. One school per install.", fr: "Budget et limite par élève dans Otari, limites fixées par le prof. Une école par installation." } },
+  "Hardware-to-Model Selector": { state: "part", short: { en: "Measured by hand on this laptop", fr: "Mesuré à la main" },
+    what: { en: "Measured by hand on this 2016 laptop: 4 model setups for memory, speed and French (table below).", fr: "Mesuré à la main sur ce portable de 2016 : 4 montages pour la mémoire, la vitesse et le français (tableau plus bas)." } },
+};
+
+// Cairn's stack, in the order its page draws it.
+const SERVER_GROUPS: { name: string; boxes: string[] }[] = [
+  { name: "Agent Runtime", boxes: ["Local Tool Server", "Sandbox"] },
+  { name: "Persistence", boxes: ["Semantic Search System", "Agent Memory System"] },
+  { name: "Model Access", boxes: ["Model Gateway", "Model Server"] },
+  { name: "Tool Access", boxes: ["Tool Gateway", "Tool Server"] },
+];
+const ROWS: { name: string; boxes: string[] }[] = [
+  { name: "Security", boxes: ["Identity and Access Management", "Guardrails", "Registry Scanners"] },
+  { name: "Observability", boxes: ["Telemetry Collection", "Cost & Usage Analytics", "Agent Tracing"] },
+  { name: "Control Plane", boxes: ["Admin Console", "Deployment & Lifecycle", "Policy & Tenancy", "Hardware-to-Model Selector"] },
+];
+const REGISTRY = ["Skill Registry", "Prompt Registry", "Model Registry", "Tool Registry"];
+
+// Cairn's way: define what the layer must do, test parts against it, pick the best fit. Our tests, on this laptop (NOTES.md 7-17).
+type Check = { ok: boolean | null; v: Tx };
+const TESTED: { name: string; how: Tx; mem: Check; fr: Check; speed: Check; picked?: boolean }[] = [
+  { name: "vLLM (CPU) + MiniCPM5-1B", how: { en: "Cairn's CPU recipe, as published", fr: "Recette CPU de Cairn, telle quelle" },
+    mem: { ok: false, v: { en: "spills to disk (1.1 GB swap)", fr: "déborde sur disque (1,1 Go)" } },
+    fr: { ok: false, v: { en: "1/5: wrong meaning", fr: "1/5 : sens faux" } },
+    speed: { ok: true, v: { en: "5.9 tok/s", fr: "5,9 jetons/s" } } },
+  { name: "vLLM (CPU) + Qwen3-1.7B", how: { en: "Same oven, a French-capable chef", fr: "Même four, un chef qui parle français" },
+    mem: { ok: false, v: { en: "killed 3 times, even at 6 GB", fr: "tué 3 fois, même à 6 Go" } },
+    fr: { ok: null, v: { en: "never got to answer", fr: "n'a jamais répondu" } },
+    speed: { ok: null, v: { en: "-", fr: "-" } } },
+  { name: "vLLM (CPU) + Qwen3-0.6B", how: { en: "Same oven, smaller chef", fr: "Même four, chef plus petit" },
+    mem: { ok: true, v: { en: "5.85 of 6 GB: just fits", fr: "5,85 sur 6 Go : tout juste" } },
+    fr: { ok: false, v: { en: "2.25/5: false grammar rules", fr: "2,25/5 : règles fausses" } },
+    speed: { ok: true, v: { en: "2.9 to 5.7 tok/s", fr: "2,9 à 5,7 jetons/s" } } },
+  { name: "llama.cpp + Qwen3-4B (4-bit)", how: { en: "Light oven, bigger chef", fr: "Four léger, chef plus grand" },
+    mem: { ok: true, v: { en: "3.35 GB", fr: "3,35 Go" } },
+    fr: { ok: true, v: { en: "4.25/5", fr: "4,25/5" } },
+    speed: { ok: true, v: { en: "3.6 to 5.1 tok/s", fr: "3,6 à 5,1 jetons/s" } }, picked: true },
+];
+
+// Cairn's roadmap, "Now" column, and where École locale stands on each item.
+const ROADMAP: { item: string; cairn: Tx; state: State; here: Tx; layer: string }[] = [
+  { item: "Single-node deployment", cairn: { en: "Install the stack on one machine.", fr: "Installer la pile sur une machine." }, state: "yes",
+    here: { en: "The whole product on one 2016 laptop: docker compose up.", fr: "Tout le produit sur un portable de 2016 : docker compose up." }, layer: "Control Plane" },
+  { item: "Model gateway", cairn: { en: "Every model through one API, with keys and quotas.", fr: "Tous les modèles par une API, avec clés et quotas." }, state: "yes",
+    here: { en: "Otari, one key and budget per student, cost on the teacher page.", fr: "Otari, une clé et un budget par élève, coût sur la page prof." }, layer: "Model Access" },
+  { item: "Starter recipes", cairn: { en: "Serve a model on your hardware with a ready-made configuration.", fr: "Servir un modèle sur son matériel avec une configuration prête." }, state: "yes",
+    here: { en: "Ran the CPU recipe, measured it, and wrote a small-machine version (4 setups tested).", fr: "Recette CPU lancée, mesurée, et version petite machine écrite (4 montages testés)." }, layer: "Model Access" },
+  { item: "Basic access and network security", cairn: { en: "Sign in with SSO, isolate container traffic, serve over HTTPS.", fr: "Connexion SSO, trafic isolé entre conteneurs, HTTPS." }, state: "part",
+    here: { en: "Sign-in with roles (no SSO yet), private container network, HTTPS through Cloudflare, no open port.", fr: "Connexion avec rôles (pas encore de SSO), réseau privé, HTTPS par Cloudflare, aucun port ouvert." }, layer: "Security" },
+  { item: "Operator console", cairn: { en: "Monitor and operate the stack from Grafana dashboards.", fr: "Surveiller la pile avec des tableaux Grafana." }, state: "part",
+    here: { en: "Its own IT page in plain words instead of Grafana: lighter on 8 GB.", fr: "Une page TI en mots simples au lieu de Grafana : plus léger sur 8 Go." }, layer: "Control Plane" },
 ];
 
 export function About({ lang, person }: { lang: Lang; person: Person | null }) {
   const L = (k: Parameters<typeof t>[1]) => t(lang, k);
+  const T = (x: Tx) => x[lang];
+  const fr = lang === "fr";
   const label = { yes: L("archYes"), part: L("archPart"), no: L("archNo") };
+  const count = (s: State) => Object.values(BOX).filter((b) => b.state === s).length;
+  const Cell = ({ name }: { name: string }) => {
+    const b = BOX[name];
+    return (
+      <div class={`cbox ${b.state}`} title={T(b.what)}>
+        <span>{name}</span>
+        <small>{T(b.short)}</small>
+      </div>
+    );
+  };
+  const Mark = ({ c }: { c: Check }) => (
+    <td><span class={c.ok === true ? "mark ok" : c.ok === false ? "mark bad" : "mark"}>{c.ok === true ? "✓" : c.ok === false ? "✗" : "–"}</span> {T(c.v)}</td>
+  );
   return (
     <Layout lang={lang} person={person} title={L("howBuilt")}>
       <section class="page wide about">
         <p class="eyebrow">{L("aboutEyebrow")}</p>
         <h1>{L("aboutTitle")}</h1>
-        <p class="lead">{L("aboutLead")}</p>
+        <p class="lead">{fr
+          ? "La pile de référence de Cairn, case par case. Vert : construit ici. Ambre : en partie. Pointillés : laissé de côté exprès."
+          : "Cairn's reference stack, box by box. Green: built here. Amber: partly. Dashed: left out on purpose."}</p>
+
+        <div class="legend">
+          <span class="arch-state yes">{label.yes} · {count("yes")}</span>
+          <span class="arch-state part">{label.part} · {count("part")}</span>
+          <span class="arch-state no">{label.no} · {count("no")}</span>
+        </div>
+
+        <div class="stack-wrap">
+          <div class="stack-ends">
+            <span>↑ {fr ? "Côté client" : "Client side"}: <b>{fr ? "le navigateur (élève, prof, TI)" : "the browser (student, teacher, IT)"}</b></span>
+            <span class="stack-api">API Endpoint: <b>/api/ask → Otari</b></span>
+            <span>↓ {fr ? "Côté serveur" : "Server side"}: <b>{fr ? "le portable de l'école" : "the school's laptop"}</b></span>
+          </div>
+          <div class="stack">
+            <div class="sgrid">
+              {SERVER_GROUPS.map((g) => (
+                <div class="sgroup">
+                  <h3>{g.name}</h3>
+                  <div class="cboxes">{g.boxes.map((n) => <Cell name={n} />)}</div>
+                </div>
+              ))}
+            </div>
+            <div class={`srow n${REGISTRY.length}`}>
+              <h3>Registry</h3>
+              {REGISTRY.map((n) => <Cell name={n} />)}
+            </div>
+          </div>
+          <p class="stack-note">{fr ? "S'applique à toutes les couches" : "Applies to all layers"}</p>
+          {ROWS.map((r) => (
+            <div class={`srow n${r.boxes.length}`}>
+              <h3>{r.name}</h3>
+              {r.boxes.map((n) => <Cell name={n} />)}
+            </div>
+          ))}
+        </div>
+
+        <h2 class="about-h">{fr ? "Choisir le serveur de modèle : testé comme Cairn le fait" : "Picking the model server: tested the way Cairn does it"}</h2>
+        <p class="muted">{fr
+          ? "Cairn définit ce qu'une couche doit faire, teste des pièces open source contre ça, et garde la meilleure. Ici, le besoin : tenir dans 8 Go sans déborder, un français juste, des réponses lisibles. Mesuré sur ce portable le 6 décembre."
+          : "Cairn defines what a layer must do, tests open source parts against it, and keeps the best fit. Here the need is: fit in 8 GB without spilling, French a learner can trust, answers fast enough to read. Measured on this laptop on 6 December."}</p>
+        <div class="table-scroll">
+          <table class="ctable">
+            <thead><tr>
+              <th>{fr ? "Montage" : "Setup"}</th>
+              <th>{fr ? "Tient en mémoire" : "Fits in memory"}</th>
+              <th>{fr ? "Français juste" : "French is right"}</th>
+              <th>{fr ? "Vitesse" : "Speed"}</th>
+              <th></th>
+            </tr></thead>
+            <tbody>
+              {TESTED.map((r) => (
+                <tr class={r.picked ? "picked" : ""}>
+                  <td><b>{r.name}</b><br /><small class="muted">{T(r.how)}</small></td>
+                  <Mark c={r.mem} /><Mark c={r.fr} /><Mark c={r.speed} />
+                  <td>{r.picked ? <span class="selected">{fr ? "Choisi" : "Selected"}</span> : null}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <h2 class="about-h">{fr ? "La feuille de route de Cairn (colonne « Now »), ici" : "Cairn's roadmap (the \"Now\" column), here"}</h2>
+        <div class="table-scroll">
+          <table class="ctable">
+            <thead><tr>
+              <th>{fr ? "Élément" : "Item"}</th>
+              <th>{fr ? "Dans École locale" : "In École locale"}</th>
+              <th>{fr ? "Couche" : "Layer"}</th>
+            </tr></thead>
+            <tbody>
+              {ROADMAP.map((r) => (
+                <tr>
+                  <td><b>{r.item}</b><br /><small class="muted">{T(r.cairn)}</small></td>
+                  <td><span class={`arch-state ${r.state}`}>{label[r.state]}</span> {T(r.here)}</td>
+                  <td>{r.layer}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <h2 class="about-h">{fr ? "Le chemin d'une question" : "The path of one question"}</h2>
+        <div class="flow">
+          <span>{L("flowStudent")}</span><span>→</span><span>Cloudflare Worker</span><span>→</span><span>Tunnel</span><span>→</span>
+          <span>{L("flowApp")}</span><span>→</span><span>Otari</span><span>→</span><span>llama.cpp · Qwen3-4B</span>
+        </div>
         <div class="facts">
           <div class="fact"><b>2016</b><small>{L("factLaptop")}</small></div>
           <div class="fact"><b>8 GB</b><small>{L("factMemory")}</small></div>
           <div class="fact"><b>3.35 GB</b><small>{L("factModel")}</small></div>
           <div class="fact"><b>0</b><small>{L("factPorts")}</small></div>
         </div>
-        <div class="legend">
-          <span class="arch-state yes">{label.yes}</span><span class="arch-state part">{label.part}</span><span class="arch-state no">{label.no}</span>
-        </div>
-        <div class="flow">
-          <span>{L("flowStudent")}</span><span>→</span><span>Cloudflare Worker</span><span>→</span><span>Tunnel</span><span>→</span>
-          <span>{L("flowApp")}</span><span>→</span><span>Otari</span><span>→</span><span>llama.cpp · Qwen3-4B</span>
-        </div>
-        {ARCH.map((layer) => (
-          <div class="arch-layer">
-            <h2>{layer.name}</h2>
-            <div class="arch-boxes">
-              {layer.boxes.map((b) => (
-                <div class={`arch-box ${b.state}`}>
-                  <div class="arch-top"><strong>{b.name}</strong><span class={`arch-state ${b.state}`}>{label[b.state]}</span></div>
-                  <p>{b.what[lang]}</p>
-                </div>
-              ))}
-            </div>
+
+        <details class="more">
+          <summary>{fr ? "Chaque case en mots simples" : "Every box in plain words"}</summary>
+          <div class="table-scroll">
+            <table class="ctable">
+              <thead><tr><th>{fr ? "Case de Cairn" : "Cairn box"}</th><th>{fr ? "État" : "State"}</th><th>{fr ? "Ce qui la remplit ici" : "What fills it here"}</th></tr></thead>
+              <tbody>
+                {Object.entries(BOX).map(([name, b]) => (
+                  <tr><td><b>{name}</b></td><td><span class={`arch-state ${b.state}`}>{label[b.state]}</span></td><td>{T(b.what)}</td></tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        ))}
+        </details>
+
         <p class="muted small">{L("aboutFoot")} <a href="https://github.com/thoufeekx/ecole-locale">github.com/thoufeekx/ecole-locale</a></p>
       </section>
     </Layout>
