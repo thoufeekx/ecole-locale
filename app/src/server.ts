@@ -10,7 +10,7 @@ import { auth, currentPerson, migrate, LEVELS, type Lang, type Level, type Perso
 import { countTraffic, db, lessonsDone, markLessonDone, questionsToday, saveAnswer } from "./db.ts";
 import { lessonById, lessonsFor } from "./curriculum.ts";
 import { askTutor, type Turn } from "./otari.ts";
-import { Disabled, Landing, LessonPage, SignIn, SignUp, StudentHome, System, Teacher, Waiting, type AccountRow, type StudentRow, type TrafficDay } from "./pages.tsx";
+import { Disabled, Landing, LessonPage, Settings, SignIn, SignUp, StudentHome, System, Teacher, Waiting, type AccountRow, type StudentRow, type TrafficDay } from "./pages.tsx";
 
 await migrate();
 const app = new Hono<{ Variables: { person: Person | null; lang: Lang } }>();
@@ -41,7 +41,11 @@ app.on(["GET", "POST"], "/api/auth/*", async (c) => {
   const res = await auth.handler(c.req.raw);
   const path = c.req.path;
   if (c.req.method === "POST" && path.endsWith("/sign-in/email")) countTraffic(res.ok ? "signin" : "signin_fail");
-  if (c.req.method === "POST" && path.endsWith("/sign-up/email") && res.ok) countTraffic("signup");
+  if (c.req.method === "POST" && path.endsWith("/sign-up/email")) {
+    if (res.ok) countTraffic("signup");
+    // Wrong or locked-out institution codes. Counted here, after Better Auth has rolled back the sign-up.
+    else if (res.status === 403 || (res.status === 429 && (await res.clone().text()).includes("wrong codes"))) countTraffic("bad_code");
+  }
   return res;
 });
 
@@ -81,6 +85,25 @@ app.get("/", (c) => {
 });
 app.get("/signup", (c) => c.html(SignUp({ lang: c.get("lang"), as: c.req.query("as") })));
 app.get("/signin", (c) => c.html(SignIn({ lang: c.get("lang") })));
+
+// ---------- settings (everyone signed in) ----------
+app.get("/settings", (c) => {
+  const p = c.get("person");
+  if (!p) return c.redirect("/signin");
+  return c.html(Settings({ lang: c.get("lang"), person: p, saved: c.req.query("saved") === "1" }));
+});
+app.post("/settings", async (c) => {
+  const p = c.get("person");
+  if (!p) return c.redirect("/signin");
+  const form = await c.req.parseBody();
+  const lang: Lang = form.lang === "fr" ? "fr" : "en";
+  setCookie(c, "lang", lang, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "Lax" });
+  db.prepare(`UPDATE "user" SET lang = ? WHERE id = ?`).run(lang, p.id);
+  // Students choose their own level (what they study); staff have no level.
+  if (p.role === "student" && (LEVELS as readonly string[]).includes(String(form.level)))
+    db.prepare(`UPDATE "user" SET level = ? WHERE id = ? AND role = 'student'`).run(String(form.level), p.id);
+  return c.redirect("/settings?saved=1");
+});
 
 // ---------- students ----------
 function student(c: { get: (k: "person") => Person | null }): Person | null {

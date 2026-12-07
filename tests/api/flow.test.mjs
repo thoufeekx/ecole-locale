@@ -153,6 +153,16 @@ await step("teacher sets a daily limit of 1, and the student is stopped", async 
   assert.equal(r.status, 429);
 });
 
+await step("a student changes their own level in Settings", async () => {
+  const r = await student("/settings", { method: "POST", form: { level: "B1", lang: "en" } });
+  assert.equal(r.location, "/settings?saved=1");
+  const home = await student("/learn");
+  assert.match(home.text, /Level B1/);
+  await student("/settings", { method: "POST", form: { level: "Z9", lang: "en" } });
+  assert.match((await student("/learn")).text, /Level B1/, "a made-up level is ignored");
+  await student("/settings", { method: "POST", form: { level: "A1", lang: "en" } });
+});
+
 await step("the interface switches to French", async () => {
   await student("/lang", { method: "POST", form: { lang: "fr" } });
   const r = await student("/learn");
@@ -172,6 +182,7 @@ await step("IT signs up with the IT code and sees health, data, traffic and acco
   const page = await it("/system");
   assert.match(page.text, /Traffic/);
   assert.match(page.text, /Wrong codes/);
+  assert.match(page.text, /<td class="bad">[1-9]\d*<\/td>/, "today's wrong-code attempts are counted");
   assert.match(page.text, /Amira Test/);
 });
 

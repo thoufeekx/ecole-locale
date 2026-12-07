@@ -9,7 +9,7 @@ import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { getMigrations } from "better-auth/db/migration";
 import { timingSafeEqual } from "node:crypto";
-import { countTraffic, db } from "./db.ts";
+import { db } from "./db.ts";
 
 const baseURL = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 // Staff accounts are created with an institution code, one per role, set by the school in .env.
@@ -80,13 +80,12 @@ export const auth = betterAuth({
           const type = body.accountType === "teacher" || body.accountType === "it" ? body.accountType : "student";
           if (type === "student") return { data: { ...u, level, lang, role: "student", status: "pending" } };
           const ip = clientIp(ctx?.headers ?? ctx?.request?.headers);
+          // (Refused attempts are counted in server.ts: a count written here would be undone along with the sign-up.)
           if (lockedOut(ip)) {
-            countTraffic("bad_code");
             throw new APIError("TOO_MANY_REQUESTS", { message: "Too many wrong codes. Try again in 15 minutes." });
           }
           if (!codeMatches(type, body.code)) {
             recordFail(ip);
-            countTraffic("bad_code");
             throw new APIError("FORBIDDEN", { message: "That institution code is not right." });
           }
           return { data: { ...u, level, lang, role: type, status: "approved" } };

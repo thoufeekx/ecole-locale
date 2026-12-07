@@ -43,9 +43,21 @@ authForm("#signin", "/api/auth/sign-in/email", () => ({}));
 
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-signout]")) {
+    clearChats(); // shared school computers: the next person must not see this conversation
     await post("/api/auth/sign-out", {});
     location.href = "/";
   }
+});
+
+// ---------- saved conversations (this browser only) ----------
+const CHAT_PREFIX = "ecole:chat:";
+function clearChats() {
+  try { Object.keys(localStorage).filter((k) => k.startsWith(CHAT_PREFIX)).forEach((k) => localStorage.removeItem(k)); } catch {}
+}
+$("#clear-all-chats")?.addEventListener("click", (e) => {
+  clearChats();
+  e.target.disabled = true;
+  e.target.textContent = "✓";
 });
 
 // ---------- tutor chat ----------
@@ -53,8 +65,14 @@ const chat = $("#chat");
 const ask = $("#ask");
 if (chat && ask) {
   const s = JSON.parse(chat.dataset.strings);
-  const lessonId = chat.dataset.lesson || undefined;
-  const history = [];
+  const lessonKey = chat.dataset.lesson || "practice";
+  const lessonId = lessonKey === "practice" ? undefined : lessonKey;
+  const storeKey = `${CHAT_PREFIX}${chat.dataset.user}:${lessonKey}`;
+  const MAX_SAVED = 40; // messages kept per lesson
+  let history = [];
+  try { history = JSON.parse(localStorage.getItem(storeKey) || "[]"); } catch { history = []; }
+  const save = () => { try { localStorage.setItem(storeKey, JSON.stringify(history.slice(-MAX_SAVED))); } catch {} };
+  const clearBtn = $("#clear-chat");
 
   const bubble = (cls, text) => {
     const el = document.createElement("div");
@@ -64,6 +82,26 @@ if (chat && ask) {
     el.scrollIntoView({ block: "end", behavior: "smooth" });
     return el;
   };
+
+  // Bring back this lesson's conversation after a reload or a language switch.
+  const showTutor = (text, note) => {
+    const el = bubble("tutor", text);
+    el.lang = "fr";
+    const n = document.createElement("small");
+    n.className = "ai-note";
+    n.textContent = note;
+    el.appendChild(n);
+  };
+  if (history.length) {
+    $(".starters", chat)?.remove();
+    for (const m of history) m.role === "user" ? bubble("me", m.content) : showTutor(m.content, s.aiNote);
+    clearBtn.hidden = false;
+  }
+  clearBtn?.addEventListener("click", () => {
+    history = [];
+    try { localStorage.removeItem(storeKey); } catch {}
+    location.reload();
+  });
 
   async function send(question) {
     $(".starters", chat)?.remove();
@@ -81,19 +119,16 @@ if (chat && ask) {
     const steps = [setTimeout(() => (line.textContent = s.thinking2), 4000), setTimeout(() => (line.textContent = s.thinking3), 11000)];
     const input = $("input", ask);
     input.disabled = true;
-    const r = await post("/api/ask", { question, lessonId, history });
+    const r = await post("/api/ask", { question, lessonId, history: history.slice(-6) });
     input.disabled = false;
     input.focus();
     steps.forEach(clearTimeout);
     wait.remove();
     if (r.ok) {
-      const el = bubble("tutor", r.body.answer);
-      el.lang = "fr";
-      const note = document.createElement("small");
-      note.className = "ai-note";
-      note.textContent = `${s.aiNote} · ${r.body.seconds} s`;
-      el.appendChild(note);
+      showTutor(r.body.answer, `${s.aiNote} · ${r.body.seconds} s`);
       history.push({ role: "user", content: question }, { role: "assistant", content: r.body.answer });
+      save();
+      clearBtn.hidden = false;
       const used = $("#used");
       if (used) used.textContent = r.body.used;
     } else {

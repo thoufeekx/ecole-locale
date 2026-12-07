@@ -40,6 +40,7 @@ function Layout(props: { lang: Lang; person?: Person | null; title: string; chil
                 <a href="/system">{t(lang, "system")}</a>
               </>
             )}
+            {person && <a href="/settings">{t(lang, "settings")}</a>}
             <form method="post" action="/lang" class="lang">
               <button name="lang" value="en" class={lang === "en" ? "on" : ""} aria-pressed={lang === "en"}>EN</button>
               <button name="lang" value="fr" class={lang === "fr" ? "on" : ""} aria-pressed={lang === "fr"}>FR</button>
@@ -160,7 +161,7 @@ export function StudentHome(p: { lang: Lang; person: Person; lessons: Lesson[]; 
       <section class="page">
         <div class="page-head">
           <h1>{t(lang, "hello")}, {person.name.split(" ")[0]}</h1>
-          <span class="chip accent">{t(lang, "level")} {person.level}</span>
+          <a href="/settings" class="chip accent" title={t(lang, "changeLevel")}>{t(lang, "level")} {person.level} ✎</a>
         </div>
         <h2>{t(lang, "lessons")} <span class="muted">{count}/{p.lessons.length}</span></h2>
         <ol class="lesson-list">
@@ -209,7 +210,9 @@ export function LessonPage(p: { lang: Lang; person: Person; lesson?: Lesson; isD
           </div>
         )}
         <h2>{t(lang, "practice")}</h2>
-        <div id="chat" class="chat" data-lesson={lesson?.id ?? ""} data-strings={JSON.stringify(strings)}>
+        {/* The conversation is kept in this browser only (never on the server), per person and lesson,
+            so a reload or a language switch doesn't lose it. Signing out wipes it (shared school computers). */}
+        <div id="chat" class="chat" data-user={person.id} data-lesson={lesson?.id ?? "practice"} data-strings={JSON.stringify(strings)}>
           <div class="starters">
             {starters.map((s) => <button class="chip-btn" data-starter={s}>{s}</button>)}
           </div>
@@ -218,7 +221,47 @@ export function LessonPage(p: { lang: Lang; person: Person; lesson?: Lesson; isD
           <input name="q" autocomplete="off" placeholder={t(lang, "askPlaceholder")} maxlength={800} required />
           <button class="btn primary" type="submit">{t(lang, "send")}</button>
         </form>
-        <p class="muted small"><span id="used">{p.used}</span> / {person.dailyLimit} {t(lang, "questionsToday")}</p>
+        <p class="row muted small chat-foot">
+          <span><span id="used">{p.used}</span> / {person.dailyLimit} {t(lang, "questionsToday")}</span>
+          <button type="button" class="ghost" id="clear-chat" hidden>{t(lang, "clearChat")}</button>
+        </p>
+      </section>
+    </Layout>
+  );
+}
+
+export function Settings(p: { lang: Lang; person: Person; saved: boolean }) {
+  const { lang, person } = p;
+  return (
+    <Layout lang={lang} person={person} title={t(lang, "settings")}>
+      <section class="card narrow">
+        <h1>{t(lang, "settings")}</h1>
+        <p class="muted">{person.name} · {person.email}</p>
+        <form method="post" action="/settings" class="stack">
+          {person.role === "student" && (
+            <fieldset class="level-pick">
+              <legend>{t(lang, "yourLevel")}</legend>
+              {LEVELS.map((l) => (
+                <label class="pill"><input type="radio" name="level" value={l} checked={person.level === l} /> {l}</label>
+              ))}
+              <small>{t(lang, "levelSettingsHelp")}</small>
+            </fieldset>
+          )}
+          <fieldset class="level-pick">
+            <legend>{t(lang, "interfaceLang")}</legend>
+            <label class="pill"><input type="radio" name="lang" value="en" checked={lang === "en"} /> English</label>
+            <label class="pill"><input type="radio" name="lang" value="fr" checked={lang === "fr"} /> Français</label>
+          </fieldset>
+          {p.saved && <p class="ok" role="status">✓ {t(lang, "saved")}</p>}
+          <button class="btn primary wide">{t(lang, "save")}</button>
+        </form>
+        {person.role === "student" && (
+          <>
+            <h3>{t(lang, "chatHistory")}</h3>
+            <p class="muted small">{t(lang, "chatHistoryHelp")}</p>
+            <button type="button" class="btn" id="clear-all-chats">{t(lang, "clearAllChats")}</button>
+          </>
+        )}
       </section>
     </Layout>
   );

@@ -119,6 +119,9 @@ label small { font-weight: 400; color: var(--ink-3); }
 .ai-note { display: block; margin-top: 8px; color: var(--ink-3); font-size: 12px; font-style: normal; }
 .ask { display: flex; gap: 10px; position: sticky; bottom: 12px; background: var(--paper); padding: 6px 0; }
 
+.chat-foot { justify-content: space-between; }
+a.chip:hover { text-decoration: none; filter: brightness(.97); }
+
 /* teacher and IT */
 .page.wide { max-width: 100%; }
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
