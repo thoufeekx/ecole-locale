@@ -40,6 +40,7 @@ function Layout(props: { lang: Lang; person?: Person | null; title: string; chil
                 <a href="/system">{t(lang, "system")}</a>
               </>
             )}
+            <a href="/about" class="nav-about">{t(lang, "howBuilt")}</a>
             {person && <a href="/settings">{t(lang, "settings")}</a>}
             <form method="post" action="/lang" class="lang">
               <button name="lang" value="en" class={lang === "en" ? "on" : ""} aria-pressed={lang === "en"}>EN</button>
@@ -71,6 +72,18 @@ export function Landing({ lang }: { lang: Lang }) {
           {LEVELS.map((l) => <span class="chip">{l}</span>)}
         </div>
       </section>
+      <section class="home-arch">
+        <p class="eyebrow">{t(lang, "aboutEyebrow")}</p>
+        <h2>{lang === "fr" ? "Comment c'est construit : la pile de Cairn, case par case" : "How it's built: Cairn's stack, box by box"}</h2>
+        <p class="muted">{lang === "fr"
+          ? "Chaque case est une couche de l'architecture de référence de Cairn (Mozilla.ai × Mila), et ce qui la remplit ici. Le serveur de modèle a été choisi après 4 montages testés sur ce portable : llama.cpp + Qwen3-4B, 3,35 Go, français 4,25/5."
+          : "Each box is a layer of Cairn's reference architecture (Mozilla.ai × Mila), and what fills it here. The model server was picked after testing 4 setups on this laptop: llama.cpp + Qwen3-4B, 3.35 GB, French 4.25/5."}</p>
+        <Stack lang={lang} />
+        <div class="row">
+          <a class="btn primary" href="/about">{lang === "fr" ? "Voir les tests et la feuille de route →" : "See the tests and the roadmap →"}</a>
+          <a class="btn" href="/signup">{t(lang, "createAccount")}</a>
+        </div>
+      </section>
     </Layout>
   );
 }
@@ -79,6 +92,7 @@ export function SignUp({ lang, as }: { lang: Lang; as?: string }) {
   const pick = as === "teacher" || as === "it" ? as : "student";
   return (
     <Layout lang={lang} title={t(lang, "createAccount")}>
+      <div class="auth-split">
       <section class="card narrow">
         <h1>{t(lang, "createAccount")}</h1>
         <form id="signup" class="stack" data-lang={lang}>
@@ -107,6 +121,8 @@ export function SignUp({ lang, as }: { lang: Lang; as?: string }) {
         </form>
         <p class="muted">{t(lang, "haveAccount")} <a href="/signin">{t(lang, "signIn")}</a></p>
       </section>
+      <AuthAside lang={lang} />
+      </div>
     </Layout>
   );
 }
@@ -114,6 +130,7 @@ export function SignUp({ lang, as }: { lang: Lang; as?: string }) {
 export function SignIn({ lang }: { lang: Lang }) {
   return (
     <Layout lang={lang} title={t(lang, "signIn")}>
+      <div class="auth-split">
       <section class="card narrow">
         <h1>{t(lang, "signIn")}</h1>
         <form id="signin" class="stack">
@@ -124,6 +141,8 @@ export function SignIn({ lang }: { lang: Lang }) {
         </form>
         <p class="muted">{t(lang, "noAccount")} <a href="/signup">{t(lang, "createAccount")}</a></p>
       </section>
+      <AuthAside lang={lang} />
+      </div>
     </Layout>
   );
 }
@@ -623,21 +642,78 @@ const ROADMAP: { item: string; cairn: Tx; state: State; here: Tx; layer: string 
     here: { en: "Its own IT page in plain words instead of Grafana: lighter on 8 GB.", fr: "Une page TI en mots simples au lieu de Grafana : plus léger sur 8 Go." }, layer: "Control Plane" },
 ];
 
+// Cairn's stack with École's parts in each box. Full on /about; compact (names only) next to the forms and on the landing page.
+export function Stack({ lang, compact }: { lang: Lang; compact?: boolean }) {
+  const fr = lang === "fr";
+  const label = { yes: t(lang, "archYes"), part: t(lang, "archPart"), no: t(lang, "archNo") };
+  const count = (s: State) => Object.values(BOX).filter((b) => b.state === s).length;
+  const Cell = ({ name }: { name: string }) => {
+    const b = BOX[name];
+    return (
+      <div class={`cbox ${b.state}`} title={`${b.short[lang]}. ${b.what[lang]}`}>
+        <span>{name}</span>
+        {!compact && <small>{b.short[lang]}</small>}
+      </div>
+    );
+  };
+  return (
+    <div class={compact ? "stack-wrap compact" : "stack-wrap"}>
+      <div class="legend">
+        <span class="arch-state yes">{label.yes} · {count("yes")}</span>
+        <span class="arch-state part">{label.part} · {count("part")}</span>
+        <span class="arch-state no">{label.no} · {count("no")}</span>
+      </div>
+      <div class="stack-ends">
+        <span>↑ {fr ? "Côté client" : "Client side"}: <b>{fr ? "le navigateur" : "the browser"}</b></span>
+        <span class="stack-api">API Endpoint: <b>/api/ask → Otari</b></span>
+        <span>↓ {fr ? "Côté serveur" : "Server side"}: <b>{fr ? "le portable de l'école" : "the school's laptop"}</b></span>
+      </div>
+      <div class="srv">
+        <div class="sgrid">
+          {SERVER_GROUPS.map((g) => (
+            <div class="sgroup">
+              <h3>{g.name}</h3>
+              <div class="cboxes">{g.boxes.map((n) => <Cell name={n} />)}</div>
+            </div>
+          ))}
+        </div>
+        <div class={`srow n${REGISTRY.length}`}>
+          <h3>Registry</h3>
+          {REGISTRY.map((n) => <Cell name={n} />)}
+        </div>
+      </div>
+      <p class="stack-note">{fr ? "S'applique à toutes les couches" : "Applies to all layers"}</p>
+      {ROWS.map((r) => (
+        <div class={`srow n${r.boxes.length}`}>
+          <h3>{r.name}</h3>
+          {r.boxes.map((n) => <Cell name={n} />)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Beside the sign-up and sign-in forms: what you are signing in to.
+function AuthAside({ lang }: { lang: Lang }) {
+  const fr = lang === "fr";
+  return (
+    <aside class="auth-arch">
+      <p class="eyebrow">{t(lang, "aboutEyebrow")}</p>
+      <h2>{fr ? "Ce qui tourne derrière ce formulaire" : "What runs behind this form"}</h2>
+      <p class="muted small">{fr
+        ? "Tout tourne sur un portable de 2016 (8 Go) à l'école, le modèle IA compris : aucune question n'est envoyée à une entreprise d'IA."
+        : "All of it runs on a 2016 laptop (8 GB) at the school, the AI model included: no question is sent to an outside AI company."}</p>
+      <Stack lang={lang} compact />
+      <a class="btn" href="/about">{fr ? "Voir les tests et la feuille de route →" : "See the tests and the roadmap →"}</a>
+    </aside>
+  );
+}
+
 export function About({ lang, person }: { lang: Lang; person: Person | null }) {
   const L = (k: Parameters<typeof t>[1]) => t(lang, k);
   const T = (x: Tx) => x[lang];
   const fr = lang === "fr";
   const label = { yes: L("archYes"), part: L("archPart"), no: L("archNo") };
-  const count = (s: State) => Object.values(BOX).filter((b) => b.state === s).length;
-  const Cell = ({ name }: { name: string }) => {
-    const b = BOX[name];
-    return (
-      <div class={`cbox ${b.state}`} title={T(b.what)}>
-        <span>{name}</span>
-        <small>{T(b.short)}</small>
-      </div>
-    );
-  };
   const Mark = ({ c }: { c: Check }) => (
     <td><span class={c.ok === true ? "mark ok" : c.ok === false ? "mark bad" : "mark"}>{c.ok === true ? "✓" : c.ok === false ? "✗" : "–"}</span> {T(c.v)}</td>
   );
@@ -650,40 +726,7 @@ export function About({ lang, person }: { lang: Lang; person: Person | null }) {
           ? "La pile de référence de Cairn, case par case. Vert : construit ici. Ambre : en partie. Pointillés : laissé de côté exprès."
           : "Cairn's reference stack, box by box. Green: built here. Amber: partly. Dashed: left out on purpose."}</p>
 
-        <div class="legend">
-          <span class="arch-state yes">{label.yes} · {count("yes")}</span>
-          <span class="arch-state part">{label.part} · {count("part")}</span>
-          <span class="arch-state no">{label.no} · {count("no")}</span>
-        </div>
-
-        <div class="stack-wrap">
-          <div class="stack-ends">
-            <span>↑ {fr ? "Côté client" : "Client side"}: <b>{fr ? "le navigateur (élève, prof, TI)" : "the browser (student, teacher, IT)"}</b></span>
-            <span class="stack-api">API Endpoint: <b>/api/ask → Otari</b></span>
-            <span>↓ {fr ? "Côté serveur" : "Server side"}: <b>{fr ? "le portable de l'école" : "the school's laptop"}</b></span>
-          </div>
-          <div class="stack">
-            <div class="sgrid">
-              {SERVER_GROUPS.map((g) => (
-                <div class="sgroup">
-                  <h3>{g.name}</h3>
-                  <div class="cboxes">{g.boxes.map((n) => <Cell name={n} />)}</div>
-                </div>
-              ))}
-            </div>
-            <div class={`srow n${REGISTRY.length}`}>
-              <h3>Registry</h3>
-              {REGISTRY.map((n) => <Cell name={n} />)}
-            </div>
-          </div>
-          <p class="stack-note">{fr ? "S'applique à toutes les couches" : "Applies to all layers"}</p>
-          {ROWS.map((r) => (
-            <div class={`srow n${r.boxes.length}`}>
-              <h3>{r.name}</h3>
-              {r.boxes.map((n) => <Cell name={n} />)}
-            </div>
-          ))}
-        </div>
+        <Stack lang={lang} />
 
         <h2 class="about-h">{fr ? "Choisir le serveur de modèle : testé comme Cairn le fait" : "Picking the model server: tested the way Cairn does it"}</h2>
         <p class="muted">{fr

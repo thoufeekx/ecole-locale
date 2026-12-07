@@ -39,6 +39,11 @@ await step("home page renders in English", async () => {
   assert.match(r.text, /^<!DOCTYPE html>/);
   assert.match(r.text, /Create account/);
   assert.match(r.text, /\/static\/style\.css\?v=[0-9a-f]{10}/, "styles carry a version, so updates reach every browser");
+  assert.match(r.text, /class="home-arch"[\s\S]*Model Gateway/, "the landing page shows Cairn's stack");
+  for (const path of ["/signup", "/signin"]) {
+    const page = await client()(path);
+    assert.match(page.text, /class="auth-arch"[\s\S]*Model Gateway/, `${path} shows the stack next to the form`);
+  }
 });
 
 const TEACHER_CODE = process.env.TEACHER_CODE ?? "11112222";
