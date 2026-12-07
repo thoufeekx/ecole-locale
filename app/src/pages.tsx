@@ -185,7 +185,7 @@ export function StudentHome(p: { lang: Lang; person: Person; lessons: Lesson[]; 
 
 export function LessonPage(p: { lang: Lang; person: Person; lesson?: Lesson; isDone: boolean; used: number }) {
   const { lang, person, lesson } = p;
-  const strings = { thinking: t(lang, "thinking"), aiNote: t(lang, "aiNote"), error: t(lang, "errorTryAgain"), limit: t(lang, "limitReached") };
+  const strings = { thinking: t(lang, "thinking"), thinking2: t(lang, "thinking2"), thinking3: t(lang, "thinking3"), aiNote: t(lang, "aiNote"), error: t(lang, "errorTryAgain"), limit: t(lang, "limitReached") };
   const starters = lesson ? lesson.starters.map((s) => s[lang]) : [];
   return (
     <Layout lang={lang} person={person} title={lesson ? lesson.title[lang] : t(lang, "freePractice")}>

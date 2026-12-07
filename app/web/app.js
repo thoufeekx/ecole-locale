@@ -68,12 +68,23 @@ if (chat && ask) {
   async function send(question) {
     $(".starters", chat)?.remove();
     bubble("me", question);
-    const wait = bubble("tutor pending", s.thinking);
+    // While the tutor works: three bouncing dots and a line that moves on, so the wait never looks frozen.
+    const wait = bubble("tutor pending", "");
+    const line = document.createElement("span");
+    line.textContent = s.thinking;
+    const dots = document.createElement("span");
+    dots.className = "dots";
+    dots.setAttribute("aria-hidden", "true");
+    dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
+    wait.append(line, dots);
+    wait.setAttribute("role", "status");
+    const steps = [setTimeout(() => (line.textContent = s.thinking2), 4000), setTimeout(() => (line.textContent = s.thinking3), 11000)];
     const input = $("input", ask);
     input.disabled = true;
     const r = await post("/api/ask", { question, lessonId, history });
     input.disabled = false;
     input.focus();
+    steps.forEach(clearTimeout);
     wait.remove();
     if (r.ok) {
       const el = bubble("tutor", r.body.answer);
