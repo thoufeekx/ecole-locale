@@ -67,10 +67,38 @@ services:
       TEACHER_CODE: ${TEACHER_CODE:-}        # institution code for teacher accounts (empty = closed)
       IT_CODE: ${IT_CODE:-}                  # institution code for IT accounts (empty = closed)
       PROXY_KEY: ${PROXY_KEY:-}              # shared with the Worker; empty = no check (local use)
+      DEMO_URL: ${DEMO_URL:-}                # the demo copy's address: /about shows "Try it" (empty = hidden)
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}      # shown next to the demo accounts (public on purpose)
     volumes:
       - app-data:/data
     ports:
       - "127.0.0.1:3000:3000"
+    depends_on:
+      - otari
+    cpus: 0.5
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *small-logs
+
+  demo:
+    # The public demo: the same app, its own database, three shared test accounts (student, teacher, IT).
+    #   No institution codes, so no new staff accounts; visitors may sign up as students.
+    #   Starts only with: docker compose --profile public up -d
+    build: ./app
+    environment:
+      DEMO_MODE: "1"
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      OTARI_URL: http://otari:8000/api/v1
+      OTARI_SERVICE_KEY: ${OTARI_SERVICE_KEY:-}
+      BETTER_AUTH_SECRET: ${DEMO_AUTH_SECRET:-}  # its own secret: a demo session means nothing on the real app
+      BETTER_AUTH_URL: ${DEMO_URL:-http://localhost:3002}
+      OTARI_MODEL: llamacpp:qwen3-4b
+      PROXY_KEY: ${PROXY_KEY:-}
+    volumes:
+      - demo-data:/data
+    ports:
+      - "127.0.0.1:3002:3000"
+    profiles: ["public"]
     depends_on:
       - otari
     cpus: 0.5
@@ -134,3 +162,4 @@ volumes:
   light-models:
   otari-data:
   app-data:
+  demo-data:

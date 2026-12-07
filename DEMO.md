@@ -1,5 +1,8 @@
 # Demo: École locale in 5 minutes
 
+> **Live demo anyone can try:** https://ecole-demo.thoufeekxlabs.com, or the "Try as student / teacher / IT" buttons on https://ecole.thoufeekxlabs.com/about.
+> It's a separate copy with its own database, so the real accounts are never exposed. Each click resets that test account. In the call, share /about and let Jérôme click.
+
 Live: https://ecole.thoufeekxlabs.com · Code: https://github.com/thoufeekx/ecole-locale
 Runs on a 2016 laptop with 8 GB of memory, at home, behind a Cloudflare Tunnel (no open port).
 Staff codes are not in this file: they are in the laptop's `.env`.

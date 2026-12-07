@@ -6,6 +6,7 @@ import type { Lang, Level, Person } from "./auth.ts";
 import { LEVELS } from "./auth.ts";
 import type { Lesson } from "./curriculum.ts";
 import { t } from "./i18n.ts";
+import { DEMO_ACCOUNTS, DEMO_MODE, DEMO_PASSWORD, DEMO_URL } from "./demo.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -49,6 +50,12 @@ function Layout(props: { lang: Lang; person?: Person | null; title: string; chil
             {person && <button class="ghost" data-signout>{t(lang, "signOut")}</button>}
           </nav>
         </header>
+        {DEMO_MODE && (
+          <div class="demo-bar">{lang === "fr"
+            ? "Copie de démonstration : sa propre base de données, des comptes de test partagés. Rien ici ne touche les vrais comptes de l'école."
+            : "Demo copy: its own database and shared test accounts. Nothing here touches the school's real accounts."}{" "}
+            <a href="/about#try">{lang === "fr" ? "Changer de rôle" : "Switch role"}</a></div>
+        )}
         {props.shell ? props.children : <main>{props.children}</main>}
         {!props.shell && <footer class="foot">{t(lang, "footer")} · <a href="/about">{t(lang, "howBuilt")}</a></footer>}
       </body>
@@ -72,6 +79,7 @@ export function Landing({ lang }: { lang: Lang }) {
           {LEVELS.map((l) => <span class="chip">{l}</span>)}
         </div>
       </section>
+      <TryDemo lang={lang} />
       <section class="home-arch">
         <p class="eyebrow">{t(lang, "aboutEyebrow")}</p>
         <h2>{lang === "fr" ? "Comment c'est construit : la pile de Cairn, case par case" : "How it's built: Cairn's stack, box by box"}</h2>
@@ -693,6 +701,58 @@ export function Stack({ lang, compact }: { lang: Lang; compact?: boolean }) {
   );
 }
 
+// "Try it yourself": one click into the demo copy as a student, a teacher or IT, plus a 3-step test case.
+//   Shown on the real site when DEMO_URL is set, and on the demo copy itself.
+export function TryDemo({ lang }: { lang: Lang }) {
+  if (!DEMO_MODE && !DEMO_URL) return null;
+  const base = DEMO_MODE ? "" : DEMO_URL;
+  const fr = lang === "fr";
+  const cards: { role: keyof typeof DEMO_ACCOUNTS; title: string; does: string }[] = [
+    { role: "student", title: fr ? "Élève" : "Student",
+      does: fr ? "Ouvrir une leçon, poser une question au tuteur, changer de niveau dans Réglages." : "Open a lesson, ask the tutor, switch level A1 to B2 in Settings." },
+    { role: "teacher", title: fr ? "Prof" : "Teacher",
+      does: fr ? "Approuver les élèves, régler niveau et limite par jour, voir le coût par élève." : "Approve students, set level and daily limit, see the cost per student." },
+    { role: "it", title: fr ? "TI" : "IT",
+      does: fr ? "Santé du portable, trafic, coût par jour, 20 dernières réponses, désactiver un compte." : "Laptop health, traffic, cost per day, the last 20 answers, turn an account off." },
+  ];
+  return (
+    <section class="try" id="try">
+      <p class="eyebrow">{fr ? "Essayez-le en vrai" : "Try the real thing"}</p>
+      <h2>{fr ? "La démo tourne sur le portable, maintenant" : "The demo runs on the laptop, right now"}</h2>
+      <p class="muted">{fr
+        ? "Une copie séparée de l'appli, avec sa propre base de données. Un clic vous connecte avec un compte de test ; chaque clic remet le compte comme au départ."
+        : "A separate copy of the app with its own database. One click signs you in to a test account; every click puts that account back as it started."}</p>
+      <div class="try-cards">
+        {cards.map((c) => (
+          <div class="try-card">
+            <h3>{c.title}</h3>
+            <p>{c.does}</p>
+            <a class="btn primary" href={`${base}/demo/${c.role}`}>{fr ? `Essayer en ${c.title.toLowerCase()} →` : `Try as ${c.role === "it" ? "IT" : c.title.toLowerCase()} →`}</a>
+            {DEMO_PASSWORD && <p class="creds"><code>{DEMO_ACCOUNTS[c.role].email}</code> · <code>{DEMO_PASSWORD}</code></p>}
+          </div>
+        ))}
+      </div>
+      <div class="test-case">
+        <h3>{fr ? "Le test en 3 minutes" : "The 3-minute test case"}</h3>
+        <ol>
+          <li><b>{fr ? "Élève" : "Student"}</b>: {fr
+            ? "dans « Saluer et se présenter », demandez « How do I say my name in French? ». La réponse vient du modèle sur le portable de 2016 (environ 10 secondes)."
+            : "in \"Say hello and introduce yourself\", ask \"How do I say my name in French?\". The answer comes from the model on the 2016 laptop (about 10 seconds)."}</li>
+          <li><b>{fr ? "Prof" : "Teacher"}</b>: {fr
+            ? "la question est comptée sous Demo Student, avec son coût (l'électricité seulement)."
+            : "the question is counted under Demo Student, with its cost (electricity only)."}</li>
+          <li><b>IT</b>: {fr
+            ? "elle apparaît dans « 20 dernières réponses » : jetons, attente, coût. Ni nom ni texte."
+            : "it shows in \"Last 20 answers\": tokens, wait and cost. No name and no text."}</li>
+        </ol>
+        <p class="muted small">{fr
+          ? "Vous pouvez aussi créer votre propre compte élève sur la démo : le prof de démo l'approuve."
+          : "You can also create your own student account on the demo: the demo teacher approves it."}</p>
+      </div>
+    </section>
+  );
+}
+
 // Beside the sign-up and sign-in forms: what you are signing in to.
 function AuthAside({ lang }: { lang: Lang }) {
   const fr = lang === "fr";
@@ -726,6 +786,9 @@ export function About({ lang, person }: { lang: Lang; person: Person | null }) {
           ? "La pile de référence de Cairn, case par case. Vert : construit ici. Ambre : en partie. Pointillés : laissé de côté exprès."
           : "Cairn's reference stack, box by box. Green: built here. Amber: partly. Dashed: left out on purpose."}</p>
 
+        <TryDemo lang={lang} />
+
+        <h2 class="about-h">{fr ? "La pile de Cairn, remplie" : "Cairn's stack, filled in"}</h2>
         <Stack lang={lang} />
 
         <h2 class="about-h">{fr ? "Choisir le serveur de modèle : testé comme Cairn le fait" : "Picking the model server: tested the way Cairn does it"}</h2>

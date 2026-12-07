@@ -10,9 +10,11 @@ import { auth, currentPerson, migrate, LEVELS, type Lang, type Level, type Perso
 import { countTraffic, db, lessonsDone, markLessonDone, questionsToday, saveAnswer } from "./db.ts";
 import { lessonById, lessonsFor } from "./curriculum.ts";
 import { askTutor, type Turn } from "./otari.ts";
+import { DEMO_ACCOUNTS, DEMO_MODE, DEMO_PASSWORD, isDemoAccount, isDemoRole, resetDemoAccount, seedDemo } from "./demo.ts";
 import { About, Disabled, Landing, LessonPage, Settings, SignIn, SignUp, StudentHome, System, Teacher, Waiting, type AccountRow, type RecentAnswer, type StudentRow, type TrafficDay } from "./pages.tsx";
 
 await migrate();
+await seedDemo(); // demo copy only: the three shared test accounts
 const app = new Hono<{ Variables: { person: Person | null; lang: Lang } }>();
 
 // Browser safety rules on every page: only our own scripts, styles and forms; no framing;
@@ -38,8 +40,14 @@ app.use("*", async (c, next) => {
 // The door lock's own routes (sign-up, sign-in, sign-out).
 //   We count sign-ins, failed sign-ins and sign-ups for the IT page (counts only).
 app.on(["GET", "POST"], "/api/auth/*", async (c) => {
-  const res = await auth.handler(c.req.raw);
   const path = c.req.path;
+  // Demo copy: a shared test account may sign in and out, nothing else (no new password, email or deletion),
+  //   so it keeps working for the next visitor.
+  if (DEMO_MODE && c.req.method === "POST" && !/\/(sign-in\/email|sign-up\/email|sign-out)$/.test(path)) {
+    const p = await currentPerson(c.req.raw.headers);
+    if (p && isDemoAccount(p.email)) return c.json({ message: "This is a shared demo account: it can't be changed." }, 403);
+  }
+  const res = await auth.handler(c.req.raw);
   if (c.req.method === "POST" && path.endsWith("/sign-in/email")) countTraffic(res.ok ? "signin" : "signin_fail");
   if (c.req.method === "POST" && path.endsWith("/sign-up/email")) {
     if (res.ok) countTraffic("signup");
@@ -86,6 +94,20 @@ app.get("/", (c) => {
 app.get("/about", (c) => c.html(About({ lang: c.get("lang"), person: c.get("person") })));
 app.get("/signup", (c) => c.html(SignUp({ lang: c.get("lang"), as: c.req.query("as") })));
 app.get("/signin", (c) => c.html(SignIn({ lang: c.get("lang") })));
+
+// Demo copy only: "Try as a student / teacher / IT" signs you in to that shared account in one click,
+//   after putting the account back as it started (someone before you may have changed it).
+app.get("/demo/:role", async (c) => {
+  const role = c.req.param("role");
+  if (!DEMO_MODE || !isDemoRole(role)) return c.notFound();
+  await resetDemoAccount(role);
+  const res = await auth.api.signInEmail({ body: { email: DEMO_ACCOUNTS[role].email, password: DEMO_PASSWORD }, headers: c.req.raw.headers, asResponse: true });
+  if (!res.ok) return c.text("The demo sign-in did not work. Try again in a minute.", 503);
+  countTraffic("signin");
+  const headers = new Headers({ Location: role === "student" ? "/learn/a1-1" : "/" });
+  for (const cookie of res.headers.getSetCookie()) headers.append("Set-Cookie", cookie);
+  return new Response(null, { status: 302, headers });
+});
 
 // ---------- settings (everyone signed in) ----------
 app.get("/settings", (c) => {
