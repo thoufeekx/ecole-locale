@@ -1,5 +1,5 @@
-// The only browser script: sign-up, sign-in, sign-out, and the tutor chat.
-// Conversation history lives only in this page; the server never stores it.
+// The only browser script: sign-up, sign-in, sign-out, the tutor chat and its history panel.
+// Conversations live only in this browser (localStorage); the server never stores them.
 const $ = (s, el = document) => el.querySelector(s);
 
 async function post(url, data) {
@@ -26,6 +26,7 @@ function authForm(id, url, extra) {
     err.hidden = false;
   });
 }
+
 // Sign-up: staff (teacher, IT) type the institution code; students pick their level instead.
 const typeBox = $("#account-type");
 if (typeBox) {
@@ -41,98 +42,199 @@ if (typeBox) {
 authForm("#signup", "/api/auth/sign-up/email", (f) => ({ lang: f.dataset.lang || "en" }));
 authForm("#signin", "/api/auth/sign-in/email", () => ({}));
 
+// ---------- saved conversations (this browser only) ----------
+// One entry per chat: ecole:chat:<user>:<chatId> = { lesson, title, updated, messages: [{role, content}] }
+// chatId is the lesson id for a lesson's chat, or "p-<time>" for a free-practice chat.
+const CHAT_PREFIX = "ecole:chat:";
+const MAX_SAVED = 40; // messages kept per chat
+const MAX_CHATS = 30; // chats kept per person
+
+function clearChats() {
+  try { Object.keys(localStorage).filter((k) => k.startsWith(CHAT_PREFIX)).forEach((k) => localStorage.removeItem(k)); } catch {}
+}
+function readChat(key) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) || "null");
+    if (Array.isArray(v)) return { lesson: "", title: "", updated: 0, messages: v }; // older format
+    return v && Array.isArray(v.messages) ? v : null;
+  } catch { return null; }
+}
+function listChats(user) {
+  const out = [];
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (!k.startsWith(`${CHAT_PREFIX}${user}:`)) continue;
+      const c = readChat(k);
+      if (c && c.messages.length) out.push({ id: k.slice(`${CHAT_PREFIX}${user}:`.length), ...c });
+    }
+  } catch {}
+  return out.sort((a, b) => b.updated - a.updated);
+}
+const chatHref = (c) => (c.id.startsWith("p-") ? `/learn/practice?c=${encodeURIComponent(c.id)}` : `/learn/${encodeURIComponent(c.id)}`);
+
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-signout]")) {
     clearChats(); // shared school computers: the next person must not see this conversation
     await post("/api/auth/sign-out", {});
     location.href = "/";
   }
+  if (e.target.closest("[data-side-toggle]")) $("#side")?.classList.toggle("open");
 });
-
-// ---------- saved conversations (this browser only) ----------
-const CHAT_PREFIX = "ecole:chat:";
-function clearChats() {
-  try { Object.keys(localStorage).filter((k) => k.startsWith(CHAT_PREFIX)).forEach((k) => localStorage.removeItem(k)); } catch {}
-}
 $("#clear-all-chats")?.addEventListener("click", (e) => {
   clearChats();
   e.target.disabled = true;
   e.target.textContent = "✓";
 });
 
+// ---------- the history panel ----------
+const side = $("#side");
+function renderSide() {
+  if (!side) return;
+  const list = $("#chat-list", side);
+  const user = side.dataset.user;
+  const chats = listChats(user);
+  list.textContent = "";
+  if (!chats.length) {
+    const p = document.createElement("p");
+    p.className = "muted small side-empty";
+    p.textContent = side.dataset.empty;
+    list.appendChild(p);
+    return;
+  }
+  for (const c of chats) {
+    const row = document.createElement("div");
+    row.className = `side-chat ${c.id === side.dataset.active ? "on" : ""}`;
+    const a = document.createElement("a");
+    a.href = chatHref(c);
+    a.className = "side-text";
+    a.textContent = c.title || side.dataset.untitled;
+    a.title = a.textContent;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "side-del";
+    del.textContent = "×";
+    del.setAttribute("aria-label", side.dataset.delete);
+    del.addEventListener("click", () => {
+      try { localStorage.removeItem(`${CHAT_PREFIX}${user}:${c.id}`); } catch {}
+      if (c.id === side.dataset.active) location.href = "/learn";
+      else renderSide();
+    });
+    row.append(a, del);
+    list.appendChild(row);
+  }
+}
+
 // ---------- tutor chat ----------
 const chat = $("#chat");
 const ask = $("#ask");
 if (chat && ask) {
   const s = JSON.parse(chat.dataset.strings);
-  const lessonKey = chat.dataset.lesson || "practice";
-  const lessonId = lessonKey === "practice" ? undefined : lessonKey;
-  const storeKey = `${CHAT_PREFIX}${chat.dataset.user}:${lessonKey}`;
-  const MAX_SAVED = 40; // messages kept per lesson
-  let history = [];
-  try { history = JSON.parse(localStorage.getItem(storeKey) || "[]"); } catch { history = []; }
-  const save = () => { try { localStorage.setItem(storeKey, JSON.stringify(history.slice(-MAX_SAVED))); } catch {} };
+  const user = chat.dataset.user;
+  const lessonId = chat.dataset.lesson || undefined;
+
+  // Which chat is this? A lesson has one chat; free practice can have many (?c=p-...).
+  const params = new URLSearchParams(location.search);
+  let chatId = lessonId;
+  if (!chatId) {
+    chatId = !params.get("new") && /^p-\d+$/.test(params.get("c") || "") ? params.get("c") : `p-${Date.now()}`;
+    history.replaceState(null, "", `/learn/practice?c=${chatId}`); // a reload keeps this chat
+  }
+  if (side) side.dataset.active = chatId;
+  const storeKey = `${CHAT_PREFIX}${user}:${chatId}`;
+  const saved = readChat(storeKey) || { lesson: lessonId || "", title: "", updated: 0, messages: [] };
+  const messages = saved.messages;
   const clearBtn = $("#clear-chat");
 
-  const bubble = (cls, text) => {
-    const el = document.createElement("div");
-    el.className = `msg ${cls}`;
-    el.textContent = text;
-    chat.appendChild(el);
-    el.scrollIntoView({ block: "end", behavior: "smooth" });
-    return el;
+  const save = () => {
+    try {
+      saved.title = saved.title || (messages.find((m) => m.role === "user")?.content || "").slice(0, 48);
+      localStorage.setItem(storeKey, JSON.stringify({ lesson: lessonId || "", title: saved.title, updated: Date.now(), messages: messages.slice(-MAX_SAVED) }));
+      listChats(user).slice(MAX_CHATS).forEach((c) => localStorage.removeItem(`${CHAT_PREFIX}${user}:${c.id}`)); // keep the newest
+    } catch {}
+    renderSide();
   };
 
-  // Bring back this lesson's conversation after a reload or a language switch.
+  const scroll = (el) => el.scrollIntoView({ block: "end", behavior: "smooth" });
+  const mine = (text) => {
+    const el = document.createElement("div");
+    el.className = "msg me";
+    el.textContent = text;
+    chat.appendChild(el);
+    scroll(el);
+  };
+  const tutorRow = (cls) => {
+    const row = document.createElement("div");
+    row.className = "msg-row";
+    const av = document.createElement("span");
+    av.className = "avatar";
+    av.textContent = "É";
+    const el = document.createElement("div");
+    el.className = `msg tutor ${cls}`;
+    row.append(av, el);
+    chat.appendChild(row);
+    return { row, el };
+  };
   const showTutor = (text, note) => {
-    const el = bubble("tutor", text);
+    const { row, el } = tutorRow("");
     el.lang = "fr";
+    el.textContent = text;
     const n = document.createElement("small");
     n.className = "ai-note";
     n.textContent = note;
     el.appendChild(n);
+    scroll(row);
   };
-  if (history.length) {
+  const started = () => {
     $(".starters", chat)?.remove();
-    for (const m of history) m.role === "user" ? bubble("me", m.content) : showTutor(m.content, s.aiNote);
-    clearBtn.hidden = false;
+    const hero = $("#chat-hero");
+    if (hero) hero.hidden = true;
+    const card = $("#lesson-card");
+    if (card) card.open = false; // the lesson card folds away once the conversation starts
+    if (clearBtn) clearBtn.hidden = false;
+  };
+
+  // Bring back this chat after a reload, a language switch, or a click in the history panel.
+  if (messages.length) {
+    started();
+    for (const m of messages) m.role === "user" ? mine(m.content) : showTutor(m.content, s.aiNote);
   }
   clearBtn?.addEventListener("click", () => {
-    history = [];
     try { localStorage.removeItem(storeKey); } catch {}
-    location.reload();
+    location.href = lessonId ? location.pathname : "/learn/practice?new=1";
   });
 
   async function send(question) {
-    $(".starters", chat)?.remove();
-    bubble("me", question);
+    started();
+    mine(question);
     // While the tutor works: three bouncing dots and a line that moves on, so the wait never looks frozen.
-    const wait = bubble("tutor pending", "");
+    const { row: wait, el: pend } = tutorRow("pending");
+    pend.setAttribute("role", "status");
     const line = document.createElement("span");
     line.textContent = s.thinking;
     const dots = document.createElement("span");
     dots.className = "dots";
     dots.setAttribute("aria-hidden", "true");
     dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
-    wait.append(line, dots);
-    wait.setAttribute("role", "status");
+    pend.append(line, dots);
+    scroll(wait);
     const steps = [setTimeout(() => (line.textContent = s.thinking2), 4000), setTimeout(() => (line.textContent = s.thinking3), 11000)];
     const input = $("input", ask);
     input.disabled = true;
-    const r = await post("/api/ask", { question, lessonId, history: history.slice(-6) });
+    const r = await post("/api/ask", { question, lessonId, history: messages.slice(-6) });
     input.disabled = false;
     input.focus();
     steps.forEach(clearTimeout);
     wait.remove();
     if (r.ok) {
       showTutor(r.body.answer, `${s.aiNote} · ${r.body.seconds} s`);
-      history.push({ role: "user", content: question }, { role: "assistant", content: r.body.answer });
+      messages.push({ role: "user", content: question }, { role: "assistant", content: r.body.answer });
       save();
-      clearBtn.hidden = false;
       const used = $("#used");
       if (used) used.textContent = r.body.used;
     } else {
-      bubble("tutor error", r.status === 429 ? s.limit : s.error);
+      const { row, el } = tutorRow("error");
+      el.textContent = r.status === 429 ? s.limit : s.error;
+      scroll(row);
     }
   }
 
@@ -149,3 +251,4 @@ if (chat && ask) {
     if (b) send(b.dataset.starter);
   });
 }
+renderSide(); // after the chat above has set which one is active

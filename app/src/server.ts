@@ -10,7 +10,7 @@ import { auth, currentPerson, migrate, LEVELS, type Lang, type Level, type Perso
 import { countTraffic, db, lessonsDone, markLessonDone, questionsToday, saveAnswer } from "./db.ts";
 import { lessonById, lessonsFor } from "./curriculum.ts";
 import { askTutor, type Turn } from "./otari.ts";
-import { Disabled, Landing, LessonPage, Settings, SignIn, SignUp, StudentHome, System, Teacher, Waiting, type AccountRow, type StudentRow, type TrafficDay } from "./pages.tsx";
+import { About, Disabled, Landing, LessonPage, Settings, SignIn, SignUp, StudentHome, System, Teacher, Waiting, type AccountRow, type RecentAnswer, type StudentRow, type TrafficDay } from "./pages.tsx";
 
 await migrate();
 const app = new Hono<{ Variables: { person: Person | null; lang: Lang } }>();
@@ -83,6 +83,7 @@ app.get("/", (c) => {
   if (p.role === "it") return c.redirect("/system");
   return c.redirect("/learn");
 });
+app.get("/about", (c) => c.html(About({ lang: c.get("lang"), person: c.get("person") })));
 app.get("/signup", (c) => c.html(SignUp({ lang: c.get("lang"), as: c.req.query("as") })));
 app.get("/signin", (c) => c.html(SignIn({ lang: c.get("lang") })));
 
@@ -125,7 +126,8 @@ app.get("/learn/:id", (c) => {
   const id = c.req.param("id");
   const lesson = id === "practice" ? undefined : lessonById(id);
   if (id !== "practice" && !lesson) return c.notFound();
-  return c.html(LessonPage({ lang: c.get("lang"), person: p, lesson, isDone: lesson ? lessonsDone(p.id).has(lesson.id) : false, used: questionsToday(p.id) }));
+  const done = lessonsDone(p.id);
+  return c.html(LessonPage({ lang: c.get("lang"), person: p, lesson, isDone: lesson ? done.has(lesson.id) : false, used: questionsToday(p.id), lessons: lessonsFor(p.level), done }));
 });
 
 app.post("/learn/:id/done", (c) => {
@@ -203,10 +205,9 @@ app.get("/system", async (c) => {
   const mem = Object.fromEntries(readFileSync("/proc/meminfo", "utf8").split("\n").filter(Boolean)
     .map((l) => { const [k, v] = l.split(":"); return [k, parseInt(v, 10) / 1024 / 1024]; }));
   const today = db.prepare(`SELECT COUNT(*) AS n, COALESCE(AVG(ms), 0) AS ms FROM answer WHERE created_at >= date('now')`).get() as { n: number; ms: number };
-  const otariBase = (process.env.OTARI_URL ?? "http://otari:8000/api/v1").replace(/\/api\/v1$/, "");
   const h = {
     model: await up(process.env.MODEL_HEALTH_URL ?? "http://model-server-light:8000/health"),
-    gateway: await up(`${otariBase}/health`),
+    gateway: await up(`${process.env.OTARI_URL ?? "http://otari:8000/api/v1"}/health`), // Otari's health lives under /api/v1 (NOTES 25)
     memUsedGb: mem.MemTotal - mem.MemAvailable, memTotalGb: mem.MemTotal,
     avgWaitS: today.ms / 1000, answersToday: today.n,
   };
@@ -221,8 +222,13 @@ app.get("/system", async (c) => {
       COALESCE((SELECT n FROM traffic t WHERE t.day = d.day AND kind = 'signin_fail'), 0) AS signinFails,
       COALESCE((SELECT n FROM traffic t WHERE t.day = d.day AND kind = 'signup'), 0)      AS signups,
       COALESCE((SELECT n FROM traffic t WHERE t.day = d.day AND kind = 'bad_code'), 0)    AS badCodes,
-      (SELECT COUNT(*) FROM answer a WHERE date(a.created_at) = d.day)                    AS questions
+      (SELECT COUNT(*) FROM answer a WHERE date(a.created_at) = d.day)                    AS questions,
+      (SELECT COALESCE(AVG(ms), 0) FROM answer a WHERE date(a.created_at) = d.day)        AS avgMs,
+      (SELECT COALESCE(SUM(cost_usd), 0) FROM answer a WHERE date(a.created_at) = d.day)  AS cost
     FROM days d ORDER BY d.day DESC`).all() as TrafficDay[];
+  // The trace: the last 20 answers, what they cost and how long they took. No names, no text.
+  const recent = db.prepare(`SELECT created_at AS at, level, lesson_id AS lesson, prompt_tokens AS tin, completion_tokens AS tout, ms, cost_usd AS cost
+    FROM answer ORDER BY id DESC LIMIT 20`).all() as RecentAnswer[];
   const totals = db.prepare(`SELECT COUNT(*) AS q, COALESCE(SUM(cost_usd), 0) AS cost, COALESCE(AVG(ms), 0) AS ms FROM answer`).get() as { q: number; cost: number; ms: number };
   const byLevel = db.prepare(`SELECT level, COUNT(*) AS q, COALESCE(SUM(cost_usd), 0) AS cost FROM answer GROUP BY level ORDER BY level`).all() as { level: string; q: number; cost: number }[];
   const accounts = db.prepare(`
@@ -230,7 +236,7 @@ app.get("/system", async (c) => {
            (SELECT COUNT(*) FROM answer a WHERE a.user_id = u.id) AS questions,
            (SELECT MAX(s.updatedAt) FROM session s WHERE s.userId = u.id) AS lastSeen
     FROM "user" u ORDER BY u.createdAt DESC`).all() as AccountRow[];
-  return c.html(System({ lang: c.get("lang"), person: p, h, it: { traffic, totals, byLevel, accounts } }));
+  return c.html(System({ lang: c.get("lang"), person: p, h, it: { traffic, totals, byLevel, accounts, recent } }));
 });
 
 // IT changes any account's role or status. Not their own (so the school can't lock itself out).

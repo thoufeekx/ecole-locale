@@ -45,6 +45,13 @@ const TEACHER_CODE = process.env.TEACHER_CODE ?? "11112222";
 const IT_CODE = process.env.IT_CODE ?? "33334444";
 const signup = (c, who, extra = {}) => c("/api/auth/sign-up/email", { method: "POST", json: { password: "long-pass-1234", level: "A1", lang: "en", ...who, ...extra } });
 
+await step("the How it's built page maps the app onto Cairn's architecture", async () => {
+  const r = await client()("/about");
+  assert.equal(r.status, 200);
+  assert.match(r.text, /Model Gateway/);
+  assert.match(r.text, /Hardware-to-Model Selector/);
+});
+
 await step("security headers are on every page", async () => {
   const res = await fetch(BASE + "/");
   assert.match(res.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
@@ -121,6 +128,7 @@ await step("approved student sees five A1 lessons", async () => {
   const r = await student("/learn");
   assert.match(r.text, /Say hello and introduce yourself/);
   assert.equal((r.text.match(/class="lesson-row"/g) ?? []).length, 5);
+  assert.match(r.text, /id="chat-list"/, "the history panel is there");
 });
 
 let answer;
@@ -180,7 +188,9 @@ await step("IT signs up with the IT code and sees health, data, traffic and acco
   assert.equal(r.status, 200, r.text);
   assert.equal((await it("/")).location, "/system");
   const page = await it("/system");
-  assert.match(page.text, /Traffic/);
+  assert.match(page.text, /Is it working\?/);
+  assert.match(page.text, /Last 20 answers/);
+  assert.match(page.text, /<svg /, "charts are drawn");
   assert.match(page.text, /Wrong codes/);
   assert.match(page.text, /<td class="bad">[1-9]\d*<\/td>/, "today's wrong-code attempts are counted");
   assert.match(page.text, /Amira Test/);

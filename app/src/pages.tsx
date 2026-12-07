@@ -15,7 +15,7 @@ const ASSET_V = createHash("sha256")
   .update(readFileSync(new URL("../web/style.css", import.meta.url))).update(readFileSync(new URL("../web/app.js", import.meta.url)))
   .digest("hex").slice(0, 10);
 
-function Layout(props: { lang: Lang; person?: Person | null; title: string; children: Child }) {
+function Layout(props: { lang: Lang; person?: Person | null; title: string; children: Child; shell?: boolean }) {
   const { lang, person } = props;
   return (
     <>
@@ -48,8 +48,8 @@ function Layout(props: { lang: Lang; person?: Person | null; title: string; chil
             {person && <button class="ghost" data-signout>{t(lang, "signOut")}</button>}
           </nav>
         </header>
-        <main>{props.children}</main>
-        <footer class="foot">{t(lang, "footer")}</footer>
+        {props.shell ? props.children : <main>{props.children}</main>}
+        {!props.shell && <footer class="foot">{t(lang, "footer")} · <a href="/about">{t(lang, "howBuilt")}</a></footer>}
       </body>
     </html>
     </>
@@ -153,11 +153,41 @@ export function Disabled({ lang, person }: { lang: Lang; person: Person }) {
   );
 }
 
+// The student's app shell, like a chat app: a side panel (new chat, lessons, past chats) and the main area.
+//   Past chats live in this browser only; app.js fills the "Your chats" list from it.
+function StudentShell(p: { lang: Lang; person: Person; lessons: Lesson[]; done: Set<string>; used: number; active?: string; title: string; children: Child }) {
+  const { lang, person } = p;
+  return (
+    <Layout lang={lang} person={person} title={p.title} shell>
+      <div class="app">
+        <aside class="side" id="side" data-user={person.id} data-active={p.active ?? ""} data-empty={t(lang, "noChats")} data-untitled={t(lang, "freePractice")} data-delete={t(lang, "deleteChat")}>
+          <a class="btn primary wide" href="/learn/practice?new=1">+ {t(lang, "newChat")}</a>
+          <a href="/learn" class={`side-item ${p.active === "home" ? "on" : ""}`}>⌂ {t(lang, "myLessons")}</a>
+          <p class="side-h">{t(lang, "lessons")} · {person.level} <a href="/settings" class="side-h-link">{t(lang, "change")}</a></p>
+          {p.lessons.map((l, i) => (
+            <a href={`/learn/${l.id}`} class={`side-item ${p.active === l.id ? "on" : ""}`}>
+              <span class={`dot ${p.done.has(l.id) ? "done" : ""}`}>{p.done.has(l.id) ? "✓" : i + 1}</span>
+              <span class="side-text">{l.title[lang]}</span>
+            </a>
+          ))}
+          <p class="side-h">{t(lang, "yourChats")}</p>
+          <div id="chat-list" class="chat-list"></div>
+          <p class="side-foot muted small"><span id="used">{p.used}</span> / {person.dailyLimit} {t(lang, "questionsToday")}</p>
+        </aside>
+        <div class="app-main">
+          <button type="button" class="ghost side-toggle" data-side-toggle aria-controls="side">☰ {t(lang, "menu")}</button>
+          {p.children}
+        </div>
+      </div>
+    </Layout>
+  );
+}
+
 export function StudentHome(p: { lang: Lang; person: Person; lessons: Lesson[]; done: Set<string>; used: number }) {
   const { lang, person } = p;
   const count = p.lessons.filter((l) => p.done.has(l.id)).length;
   return (
-    <Layout lang={lang} person={person} title={t(lang, "lessons")}>
+    <StudentShell {...p} active="home" title={t(lang, "lessons")}>
       <section class="page">
         <div class="page-head">
           <h1>{t(lang, "hello")}, {person.name.split(" ")[0]}</h1>
@@ -174,59 +204,69 @@ export function StudentHome(p: { lang: Lang; person: Person; lessons: Lesson[]; 
             </li>
           ))}
         </ol>
-        <a href="/learn/practice" class="lesson-row free">
+        <a href="/learn/practice?new=1" class="lesson-row free">
           <span class="num">?</span>
           <span><strong>{t(lang, "freePractice")}</strong><br /><small class="muted">{t(lang, "freePracticeBody")}</small></span>
         </a>
-        <p class="muted small">{p.used} / {person.dailyLimit} {t(lang, "questionsToday")}</p>
       </section>
-    </Layout>
+    </StudentShell>
   );
 }
 
-export function LessonPage(p: { lang: Lang; person: Person; lesson?: Lesson; isDone: boolean; used: number }) {
+export function LessonPage(p: { lang: Lang; person: Person; lesson?: Lesson; isDone: boolean; used: number; lessons: Lesson[]; done: Set<string> }) {
   const { lang, person, lesson } = p;
   const strings = { thinking: t(lang, "thinking"), thinking2: t(lang, "thinking2"), thinking3: t(lang, "thinking3"), aiNote: t(lang, "aiNote"), error: t(lang, "errorTryAgain"), limit: t(lang, "limitReached") };
-  const starters = lesson ? lesson.starters.map((s) => s[lang]) : [];
+  const starters = lesson ? lesson.starters.map((s) => s[lang]) : [
+    { en: "How do I introduce myself?", fr: "Comment je me présente ?" },
+    { en: "Explain tu and vous", fr: "Explique tu et vous" },
+    { en: "Correct my sentence: je suis allé au magasin hier", fr: "Corrige ma phrase : je suis allé au magasin hier" },
+  ].map((s) => s[lang]);
   return (
-    <Layout lang={lang} person={person} title={lesson ? lesson.title[lang] : t(lang, "freePractice")}>
-      <section class="page">
-        <a href="/learn" class="muted small">← {t(lang, "back")}</a>
-        <div class="page-head">
-          <h1>{lesson ? lesson.title[lang] : t(lang, "freePractice")}</h1>
-          <span class="chip accent">{person.level}</span>
-        </div>
-        {lesson && (
-          <div class="card">
-            <h3>{t(lang, "whatYouLearn")}</h3>
-            <p>{lesson.goal[lang]}</p>
-            <h3>{t(lang, "keyPhrases")}</h3>
-            <table class="phrases">
-              {lesson.phrases.map((ph) => <tr><td lang="fr">{ph.fr}</td><td class="muted">{ph.en}</td></tr>)}
-            </table>
-            <form method="post" action={`/learn/${lesson.id}/done`}>
-              <button class={`btn ${p.isDone ? "" : "primary"}`} disabled={p.isDone}>{p.isDone ? `✓ ${t(lang, "done")}` : t(lang, "markDone")}</button>
-            </form>
+    <StudentShell {...p} active={lesson?.id ?? "practice"} title={lesson ? lesson.title[lang] : t(lang, "freePractice")}>
+      <section class="chat-page">
+        <div class="chat-col">
+          {lesson ? (
+            <details class="lesson-card" id="lesson-card" open>
+              <summary>
+                <span class="chip accent">{lesson.level}</span>
+                <strong>{lesson.title[lang]}</strong>
+                {p.isDone && <span class="ok small">✓ {t(lang, "done")}</span>}
+              </summary>
+              <p class="muted">{lesson.goal[lang]}</p>
+              <table class="phrases">
+                {lesson.phrases.map((ph) => <tr><td lang="fr">{ph.fr}</td><td class="muted">{ph.en}</td></tr>)}
+              </table>
+              <form method="post" action={`/learn/${lesson.id}/done`}>
+                <button class={`btn ${p.isDone ? "" : "primary"}`} disabled={p.isDone}>{p.isDone ? `✓ ${t(lang, "done")}` : t(lang, "markDone")}</button>
+              </form>
+            </details>
+          ) : (
+            <div class="chat-hero" id="chat-hero">
+              <span class="avatar big">É</span>
+              <h1>{t(lang, "practiceTitle")}</h1>
+              <p class="muted">{t(lang, "freePracticeBody")}</p>
+            </div>
+          )}
+          {/* The conversation is kept in this browser only (never on the server), per person and chat,
+              so a reload, a language switch or coming back later doesn't lose it. Signing out wipes it. */}
+          <div id="chat" class="chat" data-user={person.id} data-lesson={lesson?.id ?? ""} data-strings={JSON.stringify(strings)}>
+            <div class="starters">
+              {starters.map((s) => <button type="button" class="chip-btn" data-starter={s}>{s}</button>)}
+            </div>
           </div>
-        )}
-        <h2>{t(lang, "practice")}</h2>
-        {/* The conversation is kept in this browser only (never on the server), per person and lesson,
-            so a reload or a language switch doesn't lose it. Signing out wipes it (shared school computers). */}
-        <div id="chat" class="chat" data-user={person.id} data-lesson={lesson?.id ?? "practice"} data-strings={JSON.stringify(strings)}>
-          <div class="starters">
-            {starters.map((s) => <button class="chip-btn" data-starter={s}>{s}</button>)}
-          </div>
         </div>
-        <form id="ask" class="ask">
-          <input name="q" autocomplete="off" placeholder={t(lang, "askPlaceholder")} maxlength={800} required />
-          <button class="btn primary" type="submit">{t(lang, "send")}</button>
-        </form>
-        <p class="row muted small chat-foot">
-          <span><span id="used">{p.used}</span> / {person.dailyLimit} {t(lang, "questionsToday")}</span>
-          <button type="button" class="ghost" id="clear-chat" hidden>{t(lang, "clearChat")}</button>
-        </p>
+        <div class="composer-wrap">
+          <form id="ask" class="composer">
+            <input name="q" autocomplete="off" placeholder={t(lang, "askPlaceholder")} maxlength={800} required />
+            <button class="send" type="submit" aria-label={t(lang, "send")}>↑</button>
+          </form>
+          <p class="composer-note muted">
+            <span>{t(lang, "aiNote")}</span>
+            <button type="button" class="link-btn" id="clear-chat" hidden>{t(lang, "clearChat")}</button>
+          </p>
+        </div>
       </section>
-    </Layout>
+    </StudentShell>
   );
 }
 
@@ -272,7 +312,7 @@ export type StudentRow = {
   dailyLimit: number; questions: number; cost: number; lessons: number;
 };
 
-const usd = (n: number) => `$${n < 0.01 ? n.toFixed(4) : n.toFixed(2)}`;
+const usd = (n: number) => `$${n === 0 ? "0" : n < 0.01 ? n.toFixed(6) : n.toFixed(2)}`; // fractions of a cent stay visible
 
 export function Teacher(p: { lang: Lang; person: Person; rows: StudentRow[]; monthQuestions: number; monthCost: number }) {
   const { lang, person } = p;
@@ -331,81 +371,143 @@ export function Teacher(p: { lang: Lang; person: Person; rows: StudentRow[]; mon
 }
 
 export type Health = { model: boolean; gateway: boolean; memUsedGb: number; memTotalGb: number; avgWaitS: number; answersToday: number };
-export type TrafficDay = { day: string; pages: number; signins: number; signinFails: number; signups: number; badCodes: number; questions: number };
+export type TrafficDay = { day: string; pages: number; signins: number; signinFails: number; signups: number; badCodes: number; questions: number; avgMs: number; cost: number };
 export type AccountRow = { id: string; name: string; email: string; role: string; status: string; level: string; createdAt: string | number; questions: number; lastSeen: string | number | null };
-type ItData = { traffic: TrafficDay[]; totals: { q: number; cost: number; ms: number }; byLevel: { level: string; q: number; cost: number }[]; accounts: AccountRow[] };
+export type RecentAnswer = { at: string; level: string; lesson: string | null; tin: number; tout: number; ms: number; cost: number };
+type ItData = { traffic: TrafficDay[]; totals: { q: number; cost: number; ms: number }; byLevel: { level: string; q: number; cost: number }[]; accounts: AccountRow[]; recent: RecentAnswer[] };
 
 const shortDate = (v: string | number | null) => {
   if (v === null || v === undefined || v === "") return "—";
-  const d = new Date(typeof v === "number" ? v : String(v));
+  const d = new Date(typeof v === "number" ? v : String(v).replace(" ", "T") + (String(v).includes("Z") || String(v).includes("T") ? "" : "Z"));
   return isNaN(d.getTime()) ? "—" : d.toISOString().slice(0, 16).replace("T", " ");
 };
 
+// A small bar chart drawn on the server (no chart library, nothing loaded from outside).
+function Bars(p: { title: string; hint: string; days: TrafficDay[]; value: (d: TrafficDay) => number; fmt: (n: number) => string }) {
+  const days = [...p.days].reverse(); // oldest on the left
+  const vals = days.map(p.value);
+  const max = Math.max(...vals, 0);
+  const W = 14 * 24, H = 90;
+  const today = vals[vals.length - 1] ?? 0;
+  return (
+    <div class="chart">
+      <div class="chart-head"><strong>{p.title}</strong><b>{p.fmt(today)}</b></div>
+      <small class="muted">{p.hint}</small>
+      <svg viewBox={`0 0 ${W} ${H + 16}`} role="img" aria-label={`${p.title}: ${days.map((d, i) => `${d.day.slice(5)} ${p.fmt(vals[i])}`).join(", ")}`}>
+        <line x1="0" y1={H} x2={W} y2={H} class="axis" />
+        {days.map((d, i) => {
+          const h = max > 0 ? Math.max(vals[i] > 0 ? 3 : 0, (vals[i] / max) * (H - 6)) : 0;
+          return (
+            <g>
+              <rect x={i * 24 + 4} y={H - h} width="16" height={h} rx="3" class={i === days.length - 1 ? "bar today" : "bar"}><title>{`${d.day}: ${p.fmt(vals[i])}`}</title></rect>
+              {i % 2 === (days.length - 1) % 2 && <text x={i * 24 + 12} y={H + 13} text-anchor="middle" class="tick">{d.day.slice(8)}</text>}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
 export function System(p: { lang: Lang; person: Person; h: Health; it?: ItData }) {
   const { lang, person, h, it } = p;
-  const state = (ok: boolean) => <span class={ok ? "ok" : "bad"}>{t(lang, ok ? "running" : "down")}</span>;
-  const max = it ? Math.max(1, ...it.traffic.map((d) => d.pages)) : 1;
+  const L = (k: Parameters<typeof t>[1]) => t(lang, k);
+  const memPct = h.memTotalGb > 0 ? Math.round((h.memUsedGb / h.memTotalGb) * 100) : 0;
+  const allOk = h.model && h.gateway;
+  const today = it?.traffic[0];
   return (
-    <Layout lang={lang} person={person} title={t(lang, "system")}>
-      <section class={it ? "page wide" : "page"}>
-        <h1>{t(lang, "system")}</h1>
-        <div class="rows">
-          <div class="row-item"><span>{t(lang, "model")} · Qwen3-4B (4-bit, llama.cpp)</span>{state(h.model)}</div>
-          <div class="row-item"><span>{t(lang, "gateway")}</span>{state(h.gateway)}</div>
-          <div class="row-item"><span>{t(lang, "memory")}</span><span>{h.memUsedGb.toFixed(1)} / {h.memTotalGb.toFixed(1)} GB</span></div>
-          <div class="row-item"><span>{t(lang, "avgWait")}</span><span>{h.avgWaitS.toFixed(1)} s</span></div>
-          <div class="row-item"><span>{t(lang, "answers")}</span><span>{h.answersToday}</span></div>
+    <Layout lang={lang} person={person} title={L("system")}>
+      <section class={it ? "page wide dash" : "page"}>
+        <div class="page-head">
+          <h1>{L("system")}</h1>
+          <span class={`chip ${allOk ? "chip-ok" : "chip-bad"}`}>{allOk ? `● ${L("allGood")}` : `● ${L("somethingWrong")}`}</span>
         </div>
 
-        {it && (
+        <h2>{L("isItWorking")}</h2>
+        <div class="tiles">
+          <div class="tile"><small>{L("tileModel")}</small><b class={h.model ? "ok" : "bad"}>{h.model ? L("awake") : L("asleep")}</b><span class="muted small">{L("tileModelHint")}</span></div>
+          <div class="tile"><small>{L("tileGateway")}</small><b class={h.gateway ? "ok" : "bad"}>{h.gateway ? L("counting") : L("notCounting")}</b><span class="muted small">{L("tileGatewayHint")}</span></div>
+          <div class="tile"><small>{L("tileMemory")}</small><b class={memPct > 90 ? "bad" : ""}>{h.memUsedGb.toFixed(1)} / {h.memTotalGb.toFixed(1)} GB</b>
+            <progress max="100" value={memPct}>{memPct}%</progress><span class="muted small">{L("tileMemoryHint")}</span></div>
+          <div class="tile"><small>{L("tileWait")}</small><b>{h.answersToday ? `${h.avgWaitS.toFixed(1)} s` : "—"}</b><span class="muted small">{h.answersToday} {L("answersTodayHint")}</span></div>
+        </div>
+
+        {it && today && (
           <>
-            <h2>{t(lang, "data")}</h2>
-            <div class="metrics">
-              <div class="metric"><small>{t(lang, "accounts")}</small><b>{it.accounts.length}</b></div>
-              <div class="metric"><small>{t(lang, "questions")}</small><b>{it.totals.q}</b></div>
-              <div class="metric"><small>{t(lang, "totalCost")}</small><b>{usd(it.totals.cost)}</b></div>
-            </div>
-            <div class="rows gap-top">
-              {["student", "teacher", "it"].map((r) => (
-                <div class="row-item"><span>{t(lang, r === "student" ? "aStudent" : r === "teacher" ? "aTeacher" : "anIt")}</span>
-                  <span class="muted small">{STATUS_KEYS.map((st) => `${t(lang, st)} ${it.accounts.filter((a) => a.role === r && a.status === st).length}`).join(" · ")}</span></div>
-              ))}
-              {it.byLevel.map((l) => (
-                <div class="row-item"><span>{t(lang, "level")} {l.level}</span><span class="muted small">{l.q} q · {usd(l.cost)}</span></div>
-              ))}
+            <h2>{L("todayTitle")}</h2>
+            <div class="tiles">
+              <div class="tile"><small>{L("pageViews")}</small><b>{today.pages}</b><span class="muted small">{L("pageViewsHint")}</span></div>
+              <div class="tile"><small>{L("signIns")}</small><b>{today.signins}</b><span class="muted small">{today.signinFails} {L("failedHint")}</span></div>
+              <div class="tile"><small>{L("signUps")}</small><b>{today.signups}</b><span class="muted small">{L("signUpsHint")}</span></div>
+              <div class={`tile ${today.badCodes > 0 ? "tile-warn" : ""}`}><small>{L("wrongCodes")}</small><b class={today.badCodes > 0 ? "bad" : ""}>{today.badCodes}</b>
+                <span class="muted small">{today.badCodes > 0 ? L("wrongCodesWarn") : L("wrongCodesOk")}</span></div>
             </div>
 
-            <h2>{t(lang, "traffic")} <span class="muted small">· {t(lang, "last14")}</span></h2>
+            <h2>{L("last14Title")}</h2>
+            <div class="charts">
+              <Bars title={L("chartVisits")} hint={L("chartVisitsHint")} days={it.traffic} value={(d) => d.pages} fmt={(n) => String(n)} />
+              <Bars title={L("chartQuestions")} hint={L("chartQuestionsHint")} days={it.traffic} value={(d) => d.questions} fmt={(n) => String(n)} />
+              <Bars title={L("chartWait")} hint={L("chartWaitHint")} days={it.traffic} value={(d) => d.avgMs / 1000} fmt={(n) => (n ? `${n.toFixed(1)} s` : "—")} />
+              <Bars title={L("chartCost")} hint={L("chartCostHint")} days={it.traffic} value={(d) => d.cost} fmt={usd} />
+            </div>
+
+            <h2>{L("moneyTitle")}</h2>
+            <div class="tiles">
+              <div class="tile"><small>{L("accounts")}</small><b>{it.accounts.length}</b>
+                <span class="muted small">{["student", "teacher", "it"].map((r) => `${it.accounts.filter((a) => a.role === r).length} ${L(r === "student" ? "aStudent" : r === "teacher" ? "aTeacher" : "anIt").toLowerCase()}`).join(" · ")}</span></div>
+              <div class="tile"><small>{L("questions")}</small><b>{it.totals.q}</b><span class="muted small">{L("allTime")}</span></div>
+              <div class="tile"><small>{L("totalCost")}</small><b>{usd(it.totals.cost)}</b><span class="muted small">{L("costHint")}</span></div>
+              <div class="tile"><small>{L("byLevel")}</small><b>{it.byLevel.length ? it.byLevel.map((l) => `${l.level} ${l.q}`).join(" · ") : "—"}</b><span class="muted small">{L("byLevelHint")}</span></div>
+            </div>
+
+            <h2>{L("traceTitle")}</h2>
+            <p class="muted small">{L("traceHint")}</p>
             <div class="table-wrap">
               <table class="data">
-                <thead><tr><th>{t(lang, "day")}</th><th>{t(lang, "pageViews")}</th><th></th><th>{t(lang, "signIns")}</th><th>{t(lang, "failedSignIns")}</th><th>{t(lang, "signUps")}</th><th>{t(lang, "wrongCodes")}</th><th>{t(lang, "questions")}</th></tr></thead>
+                <thead><tr><th>{L("when")}</th><th>{L("level")}</th><th>{L("lessonCol")}</th><th>{L("questionSize")}</th><th>{L("answerSize")}</th><th>{L("waited")}</th><th>{L("cost")}</th></tr></thead>
                 <tbody>
-                  {it.traffic.map((d) => (
+                  {it.recent.length === 0 ? <tr><td colspan={7} class="muted">{L("noAnswersYet")}</td></tr> : it.recent.map((r) => (
                     <tr>
-                      <td>{d.day.slice(5)}</td><td>{d.pages}</td>
-                      <td class="bar-cell"><progress max={max} value={d.pages}>{d.pages}</progress></td>
-                      <td>{d.signins}</td><td class={d.signinFails > 10 ? "bad" : ""}>{d.signinFails}</td><td>{d.signups}</td>
-                      <td class={d.badCodes > 0 ? "bad" : ""}>{d.badCodes}</td><td>{d.questions}</td>
+                      <td>{shortDate(r.at)}</td><td>{r.level}</td><td>{r.lesson ?? L("freePractice")}</td>
+                      <td>{r.tin}</td><td>{r.tout}</td><td class={r.ms > 20000 ? "bad" : ""}>{(r.ms / 1000).toFixed(1)} s</td><td>{usd(r.cost)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
 
-            <h2 id="accounts">{t(lang, "accounts")}</h2>
+            <details class="more">
+              <summary>{L("trafficTable")}</summary>
+              <div class="table-wrap">
+                <table class="data">
+                  <thead><tr><th>{L("day")}</th><th>{L("pageViews")}</th><th>{L("signIns")}</th><th>{L("failedSignIns")}</th><th>{L("signUps")}</th><th>{L("wrongCodes")}</th><th>{L("questions")}</th></tr></thead>
+                  <tbody>
+                    {it.traffic.map((d) => (
+                      <tr>
+                        <td>{d.day.slice(5)}</td><td>{d.pages}</td><td>{d.signins}</td><td class={d.signinFails > 10 ? "bad" : ""}>{d.signinFails}</td><td>{d.signups}</td>
+                        <td class={d.badCodes > 0 ? "bad" : ""}>{d.badCodes}</td><td>{d.questions}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+
+            <h2 id="accounts">{L("accounts")}</h2>
+            <p class="muted small">{L("accountsHint")}</p>
             <div class="rows">
               {it.accounts.map((a) => (
                 <div class="row-item">
-                  <span><strong>{a.name}</strong> <span class="muted small">· {a.email} · {t(lang, "joined")} {shortDate(a.createdAt)} · {t(lang, "lastSeen")} {shortDate(a.lastSeen)} · {a.questions} q</span></span>
-                  {a.id === person.id ? <span class="chip accent">{t(lang, "you")}</span> : (
+                  <span><strong>{a.name}</strong> <span class="muted small">· {a.email} · {L("joined")} {shortDate(a.createdAt)} · {L("lastSeen")} {shortDate(a.lastSeen)} · {a.questions} q</span></span>
+                  {a.id === person.id ? <span class="chip accent">{L("you")}</span> : (
                     <form method="post" action={`/system/accounts/${a.id}`} class="row inline">
-                      <select name="role" aria-label={t(lang, "role")}>
-                        {(["student", "teacher", "it"] as const).map((r) => <option value={r} selected={a.role === r}>{t(lang, r === "student" ? "aStudent" : r === "teacher" ? "aTeacher" : "anIt")}</option>)}
+                      <select name="role" aria-label={L("role")}>
+                        {(["student", "teacher", "it"] as const).map((r) => <option value={r} selected={a.role === r}>{L(r === "student" ? "aStudent" : r === "teacher" ? "aTeacher" : "anIt")}</option>)}
                       </select>
-                      <select name="status" aria-label={t(lang, "status")}>
-                        {STATUS_KEYS.map((st) => <option value={st} selected={a.status === st}>{t(lang, st)}</option>)}
+                      <select name="status" aria-label={L("status")}>
+                        {STATUS_KEYS.map((st) => <option value={st} selected={a.status === st}>{L(st)}</option>)}
                       </select>
-                      <button class="btn">{t(lang, "save")}</button>
+                      <button class="btn">{L("save")}</button>
                     </form>
                   )}
                 </div>
@@ -413,10 +515,87 @@ export function System(p: { lang: Lang; person: Person; h: Health; it?: ItData }
             </div>
           </>
         )}
-        <p class="muted small">{t(lang, "privacy")}</p>
+        <p class="muted small">{L("privacy")}</p>
       </section>
     </Layout>
   );
 }
 
 const STATUS_KEYS = ["pending", "approved", "rejected", "disabled"] as const;
+
+// ---------- How it's built: École locale on Cairn's reference architecture (Mozilla.ai x Mila) ----------
+type Box = { name: string; state: "yes" | "part" | "no"; what: { en: string; fr: string } };
+type Layer = { name: string; boxes: Box[] };
+const ARCH: Layer[] = [
+  { name: "Model Access", boxes: [
+    { name: "Model Gateway", state: "yes", what: { en: "Otari (Mozilla.ai): every question goes through it. Per-student budget and cost.", fr: "Otari (Mozilla.ai) : chaque question passe par lui. Budget et coût par élève." } },
+    { name: "Model Server", state: "yes", what: { en: "llama.cpp with Qwen3-4B, 4-bit, 3.35 GB. Cairn's vLLM recipe measured first as the baseline.", fr: "llama.cpp avec Qwen3-4B en 4 bits, 3,35 Go. La recette vLLM de Cairn mesurée d'abord." } },
+  ] },
+  { name: "Persistence", boxes: [
+    { name: "Agent Memory System", state: "yes", what: { en: "Each chat is kept in the student's own browser, never on the server. Lesson progress in SQLite.", fr: "Chaque discussion reste dans le navigateur de l'élève, jamais sur le serveur. Progrès en SQLite." } },
+    { name: "Semantic Search System", state: "no", what: { en: "Not needed yet: 12 lessons fit in the prompt.", fr: "Pas encore utile : 12 leçons tiennent dans le prompt." } },
+  ] },
+  { name: "Registry", boxes: [
+    { name: "Prompt Registry", state: "part", what: { en: "Tutor rules per level (A1 to B2) and the 12-lesson curriculum, versioned in git.", fr: "Règles du tuteur par niveau et programme de 12 leçons, versionnés dans git." } },
+    { name: "Model Registry", state: "part", what: { en: "Model files in model/*.yaml and per-model pricing in Otari; one line swaps the model.", fr: "Modèles dans model/*.yaml et prix par modèle dans Otari ; une ligne change le modèle." } },
+  ] },
+  { name: "Agent Runtime and Tool Access", boxes: [
+    { name: "Sandbox, Tool Server, Tool Gateway, Skill and Tool Registries", state: "no", what: { en: "Left out on purpose: the tutor talks, it calls no tools. On 8 GB, every extra service costs memory and is one more way in.", fr: "Laissés de côté exprès : le tuteur parle, il n'utilise pas d'outils. Sur 8 Go, chaque service coûte de la mémoire et ouvre une porte de plus." } },
+  ] },
+  { name: "Security", boxes: [
+    { name: "Identity and Access Management", state: "yes", what: { en: "Better Auth. Roles: student, teacher, IT. Staff need an institution code; students wait for a teacher. Lock-out after 5 wrong codes.", fr: "Better Auth. Rôles élève, prof, TI. Code d'établissement pour le personnel ; les élèves attendent un prof." } },
+    { name: "Guardrails", state: "part", what: { en: "Daily question limit, daily budget, short answers, tutor rules per level, \"AI helper\" label, strict browser security headers.", fr: "Limite par jour, budget par jour, réponses courtes, règles par niveau, étiquette « aide IA », en-têtes de sécurité stricts." } },
+  ] },
+  { name: "Observability", boxes: [
+    { name: "Telemetry Collection", state: "yes", what: { en: "Visits, sign-ins, failed sign-ins, wrong codes per day: counts only, no addresses. Container logs in Dozzle (local only).", fr: "Visites, connexions, échecs, mauvais codes par jour : des comptes seulement. Journaux dans Dozzle (local)." } },
+    { name: "Cost & Usage Analytics", state: "yes", what: { en: "Otari counts tokens and cost per answer; the teacher sees cost per student, IT sees cost per day and per level.", fr: "Otari compte jetons et coût par réponse ; le prof voit le coût par élève, la TI par jour et par niveau." } },
+    { name: "Agent Tracing", state: "part", what: { en: "Each answer: level, lesson, tokens in and out, wait time, cost. Shown on the IT page.", fr: "Chaque réponse : niveau, leçon, jetons, attente, coût. Sur la page TI." } },
+  ] },
+  { name: "Control Plane", boxes: [
+    { name: "Admin Console", state: "yes", what: { en: "Teacher page (approve students, levels, limits, cost) and IT page (health, charts, accounts).", fr: "Page prof (approuver, niveaux, limites, coût) et page TI (santé, graphiques, comptes)." } },
+    { name: "Deployment & Lifecycle", state: "yes", what: { en: "Docker Compose with memory caps and restart rules. Public through a Cloudflare Tunnel: no open port at the school.", fr: "Docker Compose avec limites de mémoire. Public par un tunnel Cloudflare : aucun port ouvert à l'école." } },
+    { name: "Policy & Tenancy", state: "part", what: { en: "Per-student budget and rate limit in Otari, daily limits set by the teacher. One school per install.", fr: "Budget et limite par élève dans Otari, limites fixées par le prof. Une école par installation." } },
+    { name: "Hardware-to-Model Selector", state: "part", what: { en: "Measured by hand on this 2016 laptop: 1B to 4B models, memory and French quality (METRICS.md).", fr: "Mesuré à la main sur ce portable de 2016 : modèles de 1 à 4 milliards, mémoire et qualité du français." } },
+  ] },
+];
+
+export function About({ lang, person }: { lang: Lang; person: Person | null }) {
+  const L = (k: Parameters<typeof t>[1]) => t(lang, k);
+  const label = { yes: L("archYes"), part: L("archPart"), no: L("archNo") };
+  return (
+    <Layout lang={lang} person={person} title={L("howBuilt")}>
+      <section class="page wide about">
+        <p class="eyebrow">{L("aboutEyebrow")}</p>
+        <h1>{L("aboutTitle")}</h1>
+        <p class="lead">{L("aboutLead")}</p>
+        <div class="facts">
+          <div class="fact"><b>2016</b><small>{L("factLaptop")}</small></div>
+          <div class="fact"><b>8 GB</b><small>{L("factMemory")}</small></div>
+          <div class="fact"><b>3.35 GB</b><small>{L("factModel")}</small></div>
+          <div class="fact"><b>0</b><small>{L("factPorts")}</small></div>
+        </div>
+        <div class="legend">
+          <span class="arch-state yes">{label.yes}</span><span class="arch-state part">{label.part}</span><span class="arch-state no">{label.no}</span>
+        </div>
+        <div class="flow">
+          <span>{L("flowStudent")}</span><span>→</span><span>Cloudflare Worker</span><span>→</span><span>Tunnel</span><span>→</span>
+          <span>{L("flowApp")}</span><span>→</span><span>Otari</span><span>→</span><span>llama.cpp · Qwen3-4B</span>
+        </div>
+        {ARCH.map((layer) => (
+          <div class="arch-layer">
+            <h2>{layer.name}</h2>
+            <div class="arch-boxes">
+              {layer.boxes.map((b) => (
+                <div class={`arch-box ${b.state}`}>
+                  <div class="arch-top"><strong>{b.name}</strong><span class={`arch-state ${b.state}`}>{label[b.state]}</span></div>
+                  <p>{b.what[lang]}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+        <p class="muted small">{L("aboutFoot")} <a href="https://github.com/thoufeekx/ecole-locale">github.com/thoufeekx/ecole-locale</a></p>
+      </section>
+    </Layout>
+  );
+}
